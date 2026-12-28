@@ -24,7 +24,7 @@ export const app = express();
 // CORS
 // ==========================================
 
-const allowedOrigins = env.URL_FRONTEND
+const allowedOrigins = env.FRONTEND_URL
   .split(",")
   .map((url) => url.trim().replace(/\/+$/, ""))
   .filter(Boolean);
