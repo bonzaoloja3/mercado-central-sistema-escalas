@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import type {
   Employee,
@@ -211,12 +210,12 @@ export default function EmployeeForm({
     .sort((a, b) => a.date.localeCompare(b.date));
 
   return (
-    <div className="fixed inset-0 z-30 flex items-start justify-center overflow-y-auto bg-slate-950/40 p-2 py-3 sm:p-3 sm:py-8">
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto overscroll-contain bg-slate-950/50 p-2 py-2 sm:items-center sm:p-3 sm:py-8">
       <form
         onSubmit={submit}
-        className="my-auto w-full max-w-4xl rounded-2xl bg-white shadow-2xl"
+        className="my-auto flex max-h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-4rem)]"
       >
-        <header className="flex justify-between gap-3 border-b p-4 sm:p-6">
+        <header className="flex shrink-0 justify-between gap-3 border-b bg-white p-4 sm:p-6">
           <div>
             <p className="text-xs font-bold uppercase text-emerald-700">
               Cadastro da equipe
@@ -231,7 +230,7 @@ export default function EmployeeForm({
           </button>
         </header>
 
-        <div className="grid gap-5 p-4 sm:gap-6 sm:p-6 md:grid-cols-2">
+        <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto overscroll-contain p-4 pb-8 sm:gap-6 sm:p-6 md:grid-cols-2" style={{ WebkitOverflowScrolling: "touch" }}>
           <section className="space-y-4">
             <h3 className="section-title">Dados básicos</h3>
 
@@ -668,7 +667,7 @@ export default function EmployeeForm({
           </p>
         )}
 
-        <footer className="flex justify-end gap-2 border-t bg-slate-50 p-4">
+        <footer className="sticky bottom-0 z-10 flex shrink-0 justify-end gap-2 border-t bg-slate-50 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:p-4">
           <button
             type="button"
             onClick={onClose}
