@@ -1,6 +1,11 @@
+/*
+AUDITORIA DAS REGRAS DE GERAÇÃO
+- Arquivo de infraestrutura/entrada da aplicação.
+- Registra rotas, inicializa middlewares e trata requisições.
+- Não define diretamente regras de escala.
+*/
 
 import express from "express";
-import cors from "cors";
 
 import { env } from "./config/env.js";
 
@@ -24,42 +29,42 @@ const allowedOrigins = env.FRONTEND_URL
   .map((url) => url.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 
-const corsOptions: cors.CorsOptions = {
-  origin: (origin, callback) => {
-    if (!origin) {
-      return callback(null, true);
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+
+  if (origin && allowedOrigins.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+  }
+
+  res.setHeader(
+    "Access-Control-Allow-Methods",
+    "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+  );
+
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization"
+  );
+
+  if (req.method === "OPTIONS") {
+    if (origin && !allowedOrigins.includes(origin)) {
+      return res.status(403).json({
+        message: "Origem não autorizada.",
+      });
     }
 
-    const normalizedOrigin = origin.replace(/\/+$/, "");
+    return res.sendStatus(204);
+  }
 
-    if (allowedOrigins.includes(normalizedOrigin)) {
-      return callback(null, true);
-    }
+  next();
+});
 
-    console.warn("Origem bloqueada pelo CORS:", origin);
+// ==========================================
+// MIDDLEWARES
+// ==========================================
 
-    return callback(null, false);
-  },
-
-  methods: [
-    "GET",
-    "POST",
-    "PUT",
-    "PATCH",
-    "DELETE",
-    "OPTIONS",
-  ],
-
-  allowedHeaders: [
-    "Content-Type",
-    "Authorization",
-  ],
-
-  credentials: true,
-  optionsSuccessStatus: 204,
-};
-
-app.use(cors(corsOptions));
 app.use(express.json());
 
 // ==========================================
@@ -77,6 +82,7 @@ app.get("/health", (_req, res) => {
 // AUTENTICAÇÃO
 // ==========================================
 
+// Login público.
 app.use("/api/auth", authRoutes);
 
 // Todas as demais rotas exigem autenticação.
@@ -136,8 +142,7 @@ app.use(
 
       if (error.code === "P2002") {
         res.status(409).json({
-          message:
-            "Já existe uma configuração cadastrada para essa data.",
+          message: "Já existe uma configuração cadastrada para essa data.",
         });
         return;
       }
