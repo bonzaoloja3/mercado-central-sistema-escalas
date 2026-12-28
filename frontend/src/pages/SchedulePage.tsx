@@ -648,47 +648,11 @@ function WeeklyScheduleTable({
         </div>
       </div>
 
-      {/* Cartões compactos: leitura e edição sem rolagem horizontal no celular */}
-      <div className="space-y-3 md:hidden">
-        {employees.map((employee) => (
-          <article key={employee.employeeId} className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-            <div className="flex items-center justify-between gap-3 border-b border-gray-100 bg-gray-50 px-3 py-3">
-              <button
-                type="button"
-                onClick={() => onSelectEmployee(employee.employeeId, employee.employeeName)}
-                className="min-w-0 text-left text-sm font-bold text-gray-800 hover:text-emerald-700"
-              >
-                <span className="block truncate">{employee.employeeName}</span>
-                <span className="mt-0.5 block text-[11px] font-medium text-gray-500">Meta: {formatMinutes(employee.expectedWeeklyMinutes)}</span>
-              </button>
-              <div className="shrink-0 text-right">
-                <p className={`text-sm font-bold ${employee.differenceMinutes === 0 ? "text-emerald-600" : "text-rose-600"}`}>
-                  {formatMinutes(employee.actualWeeklyMinutes)}
-                </p>
-                <p className={`text-[10px] font-medium ${employee.differenceMinutes === 0 ? "text-emerald-600" : "text-rose-500"}`}>
-                  {employee.differenceMinutes === 0 ? "Jornada OK" : `${employee.differenceMinutes > 0 ? "+" : "-"}${formatMinutes(employee.differenceMinutes)}`}
-                </p>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2 p-2">
-              {WEEKDAYS.map((day) => (
-                <div key={day.key} className="min-w-0 rounded-lg border border-gray-100 bg-gray-50/60 px-2">
-                  <p className="pt-2 text-center text-[10px] font-bold uppercase tracking-wide text-gray-500">{day.label}</p>
-                  <ShiftCell
-                    week={week}
-                    employeeId={employee.employeeId}
-                    day={day.key}
-                    onEdit={() => onEdit(employee.employeeId, employee.employeeName, day.key)}
-                  />
-                </div>
-              ))}
-            </div>
-          </article>
-        ))}
-      </div>
-
-      <div className="hidden overflow-x-auto rounded-xl border border-gray-200 md:block">
-        <table className="w-full min-w-[1050px] border-collapse text-left">
+      <div className="overflow-x-auto rounded-xl border border-gray-200">
+        <p className="border-b border-gray-100 bg-gray-50 px-3 py-2 text-[11px] text-gray-500 md:hidden">
+          Deslize para os lados para visualizar todos os dias da semana.
+        </p>
+        <table className="w-full min-w-[980px] border-collapse text-left">
           <thead>
             <tr className="bg-gray-50">
               <th className="sticky left-0 z-10 min-w-[190px] border-b border-r border-gray-200 bg-gray-50 px-4 py-4 text-xs font-bold uppercase tracking-wide text-gray-500">
@@ -2216,13 +2180,7 @@ export default function SchedulePage() {
   // =====================================================
 
   async function refreshSchedule() {
-    const currentMonth = schedule?.month ?? month;
-    const currentYear = schedule?.year ?? year;
-
-    const result = await scheduleService.getByPeriod(
-      currentMonth,
-      currentYear,
-    );
+    const result = await scheduleService.getLatest();
 
     if (
       result.success &&
