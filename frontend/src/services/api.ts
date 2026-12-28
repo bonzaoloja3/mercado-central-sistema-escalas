@@ -23,6 +23,14 @@ export type AuthSession = {
   store: StoreInfo;
 };
 
+function normalizePath(path: string): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+
+  return normalized.startsWith("/api/")
+    ? normalized
+    : `/api${normalized}`;
+}
+
 // ==========================================
 // SESSÃO
 // ==========================================
@@ -98,10 +106,7 @@ export async function apiRequest<T>(
   init?: RequestInit
 ): Promise<T> {
   const session = getAuthSession();
-
-  const normalizedPath = path.startsWith("/")
-    ? path
-    : `/${path}`;
+  const normalizedPath = normalizePath(path);
 
   const response = await fetch(
     `${API_URL}${normalizedPath}`,
