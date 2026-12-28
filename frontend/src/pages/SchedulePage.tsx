@@ -652,23 +652,24 @@ function WeeklyScheduleTable({
         <p className="border-b border-gray-100 bg-gray-50 px-3 py-2 text-[11px] text-gray-500 md:hidden">
           Deslize para os lados para visualizar todos os dias da semana.
         </p>
-        <table className="w-full min-w-[980px] border-collapse text-left">
+        <table className="mobile-weekly-table w-full min-w-[900px] border-collapse text-left md:min-w-[1150px]">
           <thead>
             <tr className="bg-gray-50">
-              <th className="sticky left-0 z-10 min-w-[190px] border-b border-r border-gray-200 bg-gray-50 px-4 py-4 text-xs font-bold uppercase tracking-wide text-gray-500">
+              <th className="sticky left-0 z-20 min-w-[132px] border-b border-r border-gray-200 bg-gray-50 px-2 py-3 text-[10px] font-bold uppercase tracking-wide text-gray-500 sm:min-w-[190px] sm:px-4 sm:py-4 sm:text-xs">
                 Funcionário
               </th>
 
-              {WEEKDAYS.map((day) => (
+              {WEEKDAYS.map((day, index) => (
                 <th
                   key={day.key}
-                  className="min-w-[120px] border-b border-gray-200 px-2 py-4 text-center text-xs font-bold uppercase tracking-wide text-gray-500"
+                  className="min-w-[92px] border-b border-gray-200 px-1 py-3 text-center text-[10px] font-bold uppercase tracking-wide text-gray-500 sm:min-w-[120px] sm:px-2 sm:py-4 sm:text-xs"
                 >
-                  {day.label}
+                  <span className="sm:hidden">{SHORT_WEEKDAYS[index]}</span>
+                  <span className="hidden sm:inline">{day.label}</span>
                 </th>
               ))}
 
-              <th className="min-w-[105px] border-b border-l border-gray-200 px-3 py-4 text-center text-xs font-bold uppercase tracking-wide text-gray-500">
+              <th className="min-w-[76px] border-b border-l border-gray-200 px-1 py-3 text-center text-[10px] font-bold uppercase tracking-wide text-gray-500 sm:min-w-[105px] sm:px-3 sm:py-4 sm:text-xs">
                 Total
               </th>
             </tr>
