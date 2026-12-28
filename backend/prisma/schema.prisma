@@ -1,0 +1,349 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum Gender {
+  WOMAN
+  MAN
+
+  @@map("employee_gender")
+}
+
+enum EmployeeRole {
+  OPERATIONAL
+  CASHIER
+
+  @@map("employee_role")
+}
+
+enum WorkRegime {
+  SIX_BY_ONE
+  FIVE_BY_TWO
+
+  @@map("work_regime")
+}
+
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+
+  @@map("weekday")
+}
+
+enum ShiftPreference {
+  OPENING
+  CLOSING
+  VARIABLE
+
+  @@map("shift_preference")
+}
+
+enum EmployeeDateOffRuleType {
+  CANNOT_OFF
+  MUST_OFF
+
+  @@map("employee_date_off_rule_type")
+}
+
+enum StoreCalendarSettingType {
+  NO_OFF
+  HOLIDAY
+  ALL_OFF
+
+  @@map("store_calendar_setting_type")
+}
+
+// Status da escala armazenada
+enum ScheduleStatus {
+  GENERATED
+  PUBLISHED
+  ARCHIVED
+
+  @@map("schedule_status")
+}
+
+// ==========================================
+// LOJAS E USUÁRIOS
+// ==========================================
+
+model Store {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @db.VarChar(160)
+  slug      String   @unique @db.VarChar(80)
+  active    Boolean  @default(true)
+  users     User[]
+  employees Employee[]
+  staffingSettings StoreStaffingSetting[]
+  calendarSettings StoreCalendarSetting[]
+  schedules Schedule[]
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("stores")
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId      String   @map("store_id") @db.Uuid
+  store        Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  username     String   @unique @db.VarChar(80)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([storeId])
+  @@map("users")
+}
+
+// ==========================================
+// FUNCIONÁRIOS
+// ==========================================
+
+model Employee {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId           String          @map("store_id") @db.Uuid
+  store             Store           @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  name              String          @db.VarChar(120)
+  gender            Gender?
+  role              EmployeeRole
+  active            Boolean         @default(true)
+  workRegime        WorkRegime      @default(SIX_BY_ONE)
+  daysNotOff        Weekday[]       @default([])
+  preferredDayOff   Weekday?
+  fixedDayOff       Weekday?
+  worksSunday       Boolean         @default(true)
+  sundayAlternation Boolean         @default(false)
+  shiftPreference   ShiftPreference @default(VARIABLE)
+
+  lunchBreakMinutes Int @default(90) @map("lunch_break_minutes")
+
+  coveragesGiven    EmployeeCoverage[] @relation("CoveringEmployee")
+  coveragesReceived EmployeeCoverage[] @relation("CoveredEmployee")
+
+  conflictsInitiated EmployeeDayOffConflict[] @relation("ConflictOwner")
+  conflictsReceived  EmployeeDayOffConflict[] @relation("ConflictWith")
+
+  dateOffRules EmployeeDateOffRule[]
+
+  // Relacionamentos das escalas armazenadas
+  scheduleAssignments ScheduleAssignment[]
+  schedulePendings    SchedulePending[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([active], map: "idx_employees_active")
+  @@index([role], map: "idx_employees_role")
+  @@map("employees")
+}
+
+// ==========================================
+// COBERTURAS ENTRE FUNCIONÁRIOS
+// ==========================================
+
+model EmployeeCoverage {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  coveringEmployeeId String   @db.Uuid
+  coveredEmployeeId  String   @db.Uuid
+  createdAt          DateTime @default(now()) @db.Timestamptz(6)
+
+  coveringEmployee Employee @relation("CoveringEmployee", fields: [coveringEmployeeId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  coveredEmployee  Employee @relation("CoveredEmployee", fields: [coveredEmployeeId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([coveringEmployeeId, coveredEmployeeId], map: "unique_employee_coverage")
+  @@index([coveredEmployeeId], map: "idx_employee_coverages_covered")
+  @@map("employee_coverages")
+}
+
+// ==========================================
+// CONFLITOS DE FOLGA
+// ==========================================
+
+model EmployeeDayOffConflict {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employeeId            String   @db.Uuid
+  conflictingEmployeeId String   @db.Uuid
+  createdAt             DateTime @default(now()) @db.Timestamptz(6)
+
+  employee            Employee @relation("ConflictOwner", fields: [employeeId], references: [id], onDelete: Cascade)
+  conflictingEmployee Employee @relation("ConflictWith", fields: [conflictingEmployeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, conflictingEmployeeId])
+  @@index([conflictingEmployeeId])
+  @@map("employee_day_off_conflicts")
+}
+
+// ==========================================
+// REGRAS INDIVIDUAIS DE FOLGA POR DATA
+// ==========================================
+
+model EmployeeDateOffRule {
+  id         String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employeeId String                  @db.Uuid
+  date       DateTime                @db.Date
+  type       EmployeeDateOffRuleType
+  createdAt  DateTime                @default(now()) @db.Timestamptz(6)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, date])
+  @@index([date])
+  @@map("employee_date_off_rules")
+}
+
+// ==========================================
+// CONFIGURAÇÃO DE FUNCIONÁRIOS POR DIA
+// ==========================================
+
+model StoreStaffingSetting {
+  id                 String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId            String @map("store_id") @db.Uuid
+  store              Store  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  dayOfWeek          String @map("day_of_week") @db.VarChar(10)
+  period             String @db.VarChar(10)
+  minimumCashiers    Int    @default(0) @map("minimum_cashiers")
+  minimumOperational Int    @default(0) @map("minimum_operational")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([storeId, dayOfWeek, period], map: "unique_store_day_period")
+  @@map("store_staffing_settings")
+}
+
+// ==========================================
+// CALENDÁRIO DA LOJA
+// ==========================================
+
+model StoreCalendarSetting {
+  id   String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId String                  @map("store_id") @db.Uuid
+  store   Store                   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date    DateTime                @db.Date
+  type StoreCalendarSettingType
+
+  openingMinute Int? @map("opening_minute")
+  closingMinute Int? @map("closing_minute")
+
+  additionalDaysOff Int? @map("additional_days_off")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@unique([storeId, date], map: "unique_store_calendar_date")
+  @@map("store_calendar_settings")
+}
+
+// ==========================================
+// ESCALAS GERADAS
+// ==========================================
+
+model Schedule {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storeId     String         @map("store_id") @db.Uuid
+  store       Store          @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  periodStart DateTime       @map("period_start") @db.Date
+  periodEnd   DateTime       @map("period_end") @db.Date
+  expiresAt   DateTime?      @map("expires_at") @db.Timestamptz(6)
+  version     Int            @default(1)
+  status      ScheduleStatus @default(GENERATED)
+
+  // Snapshot original do resultado do gerador.
+  generationSnapshot Json? @map("generation_snapshot")
+
+  generatedAt DateTime  @default(now()) @map("generated_at") @db.Timestamptz(6)
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+
+  assignments ScheduleAssignment[]
+  pendings    SchedulePending[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([storeId, periodStart, periodEnd], map: "idx_schedules_store_period")
+  @@index([status], map: "idx_schedules_status")
+  @@index([expiresAt], map: "idx_schedules_expires_at")
+  @@map("schedules")
+}
+
+// ==========================================
+// ATRIBUIÇÕES DIÁRIAS DA ESCALA
+// ==========================================
+
+model ScheduleAssignment {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scheduleId String   @map("schedule_id") @db.Uuid
+  employeeId String   @map("employee_id") @db.Uuid
+  date       DateTime @db.Date
+
+  // Indica se o funcionário trabalha neste dia.
+  isWorking Boolean @default(false) @map("is_working")
+
+  // Turno: OPENING, CLOSING ou SUNDAY.
+  shift String? @db.VarChar(10)
+
+  // Horários em minutos após meia-noite.
+  // Exemplo: 08:00 = 480 e 20:10 = 1210.
+  startMinute      Int? @map("start_minute")
+  endMinute        Int? @map("end_minute")
+  breakStartMinute Int? @map("break_start_minute")
+  breakEndMinute   Int? @map("break_end_minute")
+
+  lunchBreakMinutes Int? @map("lunch_break_minutes")
+
+  // Indica se o funcionário está cobrindo outro.
+  isCoverage Boolean @default(false) @map("is_coverage")
+
+  schedule Schedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Um funcionário terá apenas uma atribuição por dia em cada escala.
+  @@unique([scheduleId, employeeId, date], map: "unique_schedule_employee_date")
+  @@index([employeeId, date], map: "idx_schedule_assignments_employee_date")
+  @@index([scheduleId, date], map: "idx_schedule_assignments_schedule_date")
+  @@map("schedule_assignments")
+}
+
+// ==========================================
+// PENDÊNCIAS DA GERAÇÃO
+// ==========================================
+
+model SchedulePending {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scheduleId String    @map("schedule_id") @db.Uuid
+  employeeId String?   @map("employee_id") @db.Uuid
+  date       DateTime? @db.Date
+
+  // Código interno para identificar o tipo da pendência.
+  code String @db.VarChar(100)
+
+  // Descrição da regra não atendida.
+  message String @db.Text
+
+  schedule Schedule  @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  employee Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([scheduleId], map: "idx_schedule_pendings_schedule")
+  @@index([employeeId], map: "idx_schedule_pendings_employee")
+  @@map("schedule_pendings")
+}
