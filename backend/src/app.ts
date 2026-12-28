@@ -1,9 +1,3 @@
-/*
-AUDITORIA DAS REGRAS DE GERAÇÃO
-- Arquivo de infraestrutura/entrada da aplicação.
-- Não define diretamente regras de escala; pode registrar rotas, inicializar serviços ou tratar requisições.
-*/
-
 
 import express from "express";
 import cors from "cors";
@@ -11,7 +5,6 @@ import cors from "cors";
 import { env } from "./config/env.js";
 
 import { employeeRoutes } from "./modules/employees/employee.routes.js";
-
 import { staffingRoutes } from "./modules/settings/staffing.routes.js";
 import { storeCalendarRoutes } from "./modules/settings/store-calendar.routes.js";
 
@@ -22,33 +15,99 @@ import { authenticate } from "./modules/auth/auth.middleware.js";
 
 export const app = express();
 
-app.use(cors({ origin: env.FRONTEND_URL }));
+// ==========================================
+// CORS
+// ==========================================
+
+const allowedOrigins = env.FRONTEND_URL
+  .split(",")
+  .map((url) => url.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+const corsOptions: cors.CorsOptions = {
+  origin: (origin, callback) => {
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    const normalizedOrigin = origin.replace(/\/+$/, "");
+
+    if (allowedOrigins.includes(normalizedOrigin)) {
+      return callback(null, true);
+    }
+
+    console.warn("Origem bloqueada pelo CORS:", origin);
+
+    return callback(null, false);
+  },
+
+  methods: [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS",
+  ],
+
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+  ],
+
+  credentials: true,
+  optionsSuccessStatus: 204,
+};
+
+app.use(cors(corsOptions));
 app.use(express.json());
 
-app.get("/health", (_req, res) =>
+// ==========================================
+// HEALTH CHECK
+// ==========================================
+
+app.get("/health", (_req, res) => {
   res.json({
     status: "ok",
     service: "mercado-central-escalas-api",
-  })
-);
+  });
+});
 
-// Login público. Todas as demais rotas exigem token com loja vinculada.
+// ==========================================
+// AUTENTICAÇÃO
+// ==========================================
+
 app.use("/api/auth", authRoutes);
+
+// Todas as demais rotas exigem autenticação.
 app.use("/api", authenticate);
 
-// Rotas de funcionários
+// ==========================================
+// ROTAS
+// ==========================================
+
 app.use("/api/employees", employeeRoutes);
 
-// Configurações de staffing existentes
 app.use("/api/settings", staffingRoutes);
 
-// Configurações do calendário da loja
 app.use("/api/settings", storeCalendarRoutes);
 
-// Rotas de geração e consulta de escalas
 app.use("/api/schedule", scheduleRoutes);
 
-// Tratamento de erros
+// ==========================================
+// ROTA NÃO ENCONTRADA
+// ==========================================
+
+app.use((_req, res) => {
+  res.status(404).json({
+    message: "Rota não encontrada.",
+  });
+});
+
+// ==========================================
+// TRATAMENTO DE ERROS
+// ==========================================
+
 app.use(
   (
     error: unknown,
