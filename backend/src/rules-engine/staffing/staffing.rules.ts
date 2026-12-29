@@ -3,7 +3,7 @@ import type { Weekday } from "../days-off/weekly-days-off.rules.js";
 
 export type StaffingPeriod = "OPENING" | "CLOSING" | "SUNDAY";
 
-export type StaffingRole = "CASHIER" | "OPERATIONAL";
+export type StaffingRole = "CASHIER" | "OPERATIONAL" | "BOTH";
 
 export interface DailyStaffingAssignment {
   employeeId: string;
@@ -51,11 +51,11 @@ export function validateDailyStaffing(
     );
 
     const cashiers = assignedEmployees.filter(
-      (employee) => employee.role === "CASHIER",
+      (employee) => employee.role === "CASHIER" || employee.role === "BOTH",
     );
 
     const operational = assignedEmployees.filter(
-      (employee) => employee.role === "OPERATIONAL",
+      (employee) => employee.role === "OPERATIONAL" || employee.role === "BOTH",
     );
 
     const checks = [

@@ -27,7 +27,8 @@ export type ScheduleStatus =
 export type ScheduleEditMode =
   | "SWAP_EMPLOYEES"
   | "MOVE_OWN_DAY_OFF"
-  | "SWAP_MONTHLY_SUNDAYS";
+  | "SWAP_MONTHLY_SUNDAYS"
+  | "CHANGE_SHIFT";
 
 // =====================================================
 // HORÁRIOS
@@ -78,7 +79,7 @@ export interface WeeklyShiftAssignment {
   employeeId: string;
   employeeName: string;
   gender: "MAN" | "WOMAN" | null;
-  role: "CASHIER" | "OPERATIONAL";
+  role: "CASHIER" | "OPERATIONAL" | "BOTH";
   day: Weekday;
   shift: "OPENING" | "CLOSING";
   isOff: false;
@@ -228,6 +229,7 @@ export interface ScheduleEditRequest {
    * deseja transferir sua folga.
    */
   targetDate?: string;
+  manualShift?: "OPENING" | "CLOSING";
 
   reorganizeShifts?: boolean;
   ignoreRules?: boolean;
@@ -281,7 +283,7 @@ export const scheduleService = {
    * O backend calcula, valida e salva a escala
    * antes de retornar o resultado.
    */
-  generate(month: number, year: number) {
+  generate(month: number, year: number, forceNewVersion = false) {
     return apiRequest<MonthlySchedule>(
       "/api/schedule/generate",
       {
@@ -289,6 +291,7 @@ export const scheduleService = {
         body: JSON.stringify({
           month,
           year,
+          forceNewVersion,
         }),
       },
     );
@@ -344,11 +347,27 @@ export const scheduleService = {
     );
   },
 
+  /** Inclui um funcionário em uma escala existente sem regenerar os demais. */
+  addEmployee(
+    scheduleId: string,
+    employeeId: string,
+    startDate: string,
+  ) {
+    return apiRequest<{
+      saved: boolean;
+      employeeId: string;
+      employeeName: string;
+      startDate: string;
+      pendings: string[];
+    }>(`/api/schedule/${encodeURIComponent(scheduleId)}/employees`, {
+      method: "POST",
+      body: JSON.stringify({ employeeId, startDate }),
+    });
+  },
+
   /**
    * Confirma e salva uma edição de folga.
-   *
-   * ignoreRules permite confirmar violações
-   * de regras operacionais. Erros estruturais
+   * ignoreRules permite confirmar violações operacionais; erros estruturais
    * continuam sendo bloqueados pelo backend.
    */
   confirmEdit(

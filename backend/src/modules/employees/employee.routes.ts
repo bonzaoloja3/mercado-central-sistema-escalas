@@ -13,3 +13,4 @@ employeeRoutes.get("/", asyncHandler(employeeController.list));
 employeeRoutes.post("/", asyncHandler(employeeController.create));
 employeeRoutes.put("/:id", asyncHandler(employeeController.update));
 employeeRoutes.patch("/:id/active", asyncHandler(employeeController.setActive));
+employeeRoutes.delete("/:id", asyncHandler(employeeController.remove));

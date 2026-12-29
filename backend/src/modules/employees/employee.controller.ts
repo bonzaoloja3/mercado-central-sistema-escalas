@@ -43,6 +43,11 @@ export const employeeController = {
     );
   },
 
+  async remove(req: Request, res: Response) {
+    const employeeId = String(req.params.id);
+    res.json(await employeeService.setActive(employeeId, false));
+  },
+
   async setActive(req: Request, res: Response) {
     if (typeof req.body.active !== "boolean") {
       throw new HttpError(

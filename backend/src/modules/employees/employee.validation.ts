@@ -55,9 +55,19 @@ export const employeeInputSchema = z
 
     gender: z.enum(["WOMAN", "MAN"]).nullable().optional(),
 
-    role: z.enum(["OPERATIONAL", "CASHIER"]),
+    role: z.enum(["OPERATIONAL", "CASHIER", "BOTH"]),
 
     active: z.boolean().default(true),
+
+    scheduleUntil: z.string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .refine((value) => {
+        const parsed = new Date(`${value}T00:00:00.000Z`);
+        return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+      }, "Informe uma data final válida.")
+      .nullable()
+      .optional()
+      .default(null),
 
     workRegime: z.enum(["SIX_BY_ONE", "FIVE_BY_TWO"]),
 

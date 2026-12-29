@@ -2,9 +2,9 @@
 /*
 AUDITORIA DAS REGRAS DE GERAÇÃO
 - Orquestra a geração mensal: período/calendário, histórico de domingos, folgas semanais, turnos, horários e consolidação.
-- BLOQUEANTES: mês/ano inválidos, ausência de funcionários ativos, período inválido, sobreposição com escala publicada, falha na geração mensal de domingos e erros estruturais de qualquer semana; nesses casos não salva.
+- BLOQUEANTES: mês/ano inválidos, ausência de funcionários ativos, período inválido, sobreposição com escala publicada e resultado estruturalmente incompleto.
 - CONDICIONAIS: eventos de calendário, domingos fechados, regras individuais por data, histórico de domingos e relações de cobertura.
-- FLEXIBILIZAÇÃO/PENDÊNCIAS: recebe pendências dos geradores semanais, de turnos, horários e domingos; pendência isolada não é o mesmo que erro estrutural.
+- FLEXIBILIZAÇÃO/PENDÊNCIAS: quando as regras entram em conflito, gera a melhor escala completa possível e registra as violações; resultados estruturalmente incompletos continuam bloqueados.
 - Observação: este arquivo coordena regras implementadas em outros módulos; não assumir que toda regra consultada aqui é bloqueante.
 - OBRIGATÓRIAS: passa os mínimos de caixas e operacionais de abertura + fechamento ao gerador de folgas, para que a distribuição semanal preserve pessoal suficiente antes da definição dos turnos.
 */
@@ -26,6 +26,7 @@ import {
 
 import {
   generateMonthlySundays,
+  getSundayStaffingCounts,
   type MonthlySundayEmployee,
   type MonthlySundayCoverageRelation,
   type MonthlySundayStaffingRequirement,
@@ -350,6 +351,8 @@ function getWeekCalendarData(
 function getMonthlySundayEmployees(
   employees: RegisteredEmployee[],
   calendar: Map<string, StoreCalendarEvent[]>,
+  periodStart: string,
+  periodEnd: string,
 ): MonthlySundayEmployee[] {
   const noOffSundayDates = new Set<string>();
 
@@ -385,6 +388,20 @@ function getMonthlySundayEmployees(
       rulesByDate.set(date, "CANNOT_OFF");
     }
 
+    // A folga fixa de domingo é uma restrição semanal recorrente.
+    // Ela prevalece sobre a alternância mensal, que será reportada como
+    // pendência por incompatibilidade entre as duas regras.
+    if (employee.fixedDayOff === "SUNDAY") {
+      for (const monthKey of calendar.keys()) {
+        const [calendarYear, calendarMonth] = monthKey.split("-").map(Number);
+        for (const sundayDate of getMonthSundayDates(calendarMonth, calendarYear)) {
+          if (sundayDate >= periodStart && sundayDate <= periodEnd) {
+            rulesByDate.set(sundayDate, "MUST_OFF");
+          }
+        }
+      }
+    }
+
     return {
       employeeId: employee.id,
       employeeName: employee.name,
@@ -395,6 +412,8 @@ function getMonthlySundayEmployees(
           : null,
       worksSunday: employee.worksSunday,
       role: employee.role as StaffingRole,
+      fixedDayOff: employee.fixedDayOff,
+      preferredDayOff: employee.preferredDayOff,
       dateOffRules: Array.from(
         rulesByDate.entries(),
       ).map(([date, type]) => ({ date, type })),
@@ -807,13 +826,20 @@ function validateSundayStaffing(
     (employee) => scheduledIds.has(employee.id),
   );
 
-  const cashiers = scheduled.filter(
-    (employee) => employee.role === "CASHIER",
-  ).length;
-
-  const operational = scheduled.filter(
-    (employee) => employee.role === "OPERATIONAL",
-  ).length;
+  const counts = getSundayStaffingCounts(
+    scheduled.map((employee) => ({
+      employeeId: employee.id,
+      employeeName: employee.name,
+      gender: employee.gender,
+      worksSunday: employee.worksSunday,
+      role: employee.role as StaffingRole,
+    })),
+    {
+      minimumCashiers: setting.minimumCashiers,
+      minimumOperational: setting.minimumOperational,
+    },
+  );
+  const { cashiers, operational } = counts;
 
   const pending: string[] = [];
 
@@ -853,7 +879,7 @@ function buildScheduleAssignments(
         `${assignment.employeeId}:${assignment.day}`,
         {
           shift: assignment.shift,
-          isCoverage: false,
+          isCoverage: assignment.isCoverage ?? false,
         },
       );
     }
@@ -1344,6 +1370,8 @@ export async function generateMonthlySchedule(
     const monthlyEmployees = getMonthlySundayEmployees(
       activeEmployees,
       calendar,
+      periodStart,
+      periodEnd,
     );
 
     // 8. GERAR DOMINGOS POR MÊS
@@ -1372,10 +1400,17 @@ export async function generateMonthlySchedule(
        * Portanto, 03/01 permanece como histórico e não entra
        * novamente na distribuição dominical de janeiro.
        */
-      const sundayDates = getMonthSundayDates(
+      // Todos os domingos do mês são necessários para determinar
+      // se o mês está completamente coberto, inclusive os anteriores
+      // ao período atual e os domingos em que a loja ficará fechada.
+      const allMonthSundayDates = getMonthSundayDates(
         currentMonth,
         currentYear,
-      ).filter(
+      );
+
+      // A distribuição atual contém somente domingos dentro do período.
+      // Domingos anteriores continuam vindo do histórico do banco.
+      const sundayDates = allMonthSundayDates.filter(
         (date) =>
           date >= periodStart &&
           date <= periodEnd,
@@ -1417,24 +1452,47 @@ export async function generateMonthlySchedule(
           openSundayDates,
           sundayStaffingRequirement,
           fixedSundayWork,
+          allMonthSundayDates,
+          [...closedSundayDates],
         );
 
         if (!monthlyResult.success) {
-          return {
-            success: false,
-            errors: monthlyResult.errors.map(
-              (error) => `${monthKey}: ${error}`,
-            ),
-            pending: monthlyResult.pending,
-            sundays: monthlyResult.assignments,
-            weeks: [],
-            saved: false,
-          };
-        }
+          // A otimização dominical pode encontrar uma distribuição completa,
+          // mas ainda violar uma regra obrigatória (ex.: mínimo de equipe).
+          // Nessa situação, preservamos a melhor distribuição encontrada e
+          // transformamos as violações em avisos. Falhas sem uma atribuição
+          // para todos continuam sendo bloqueantes por segurança.
+          if (monthlyResult.assignments.length === monthlyEmployees.length) {
+            monthlyAssignments = monthlyResult.assignments;
+          } else {
+            // Falha estrutural na distribuição mensal: cria uma base segura
+            // com domingos de folga para todos, sem inventar disponibilidade.
+            // A cobertura dominical será sinalizada como pendência explícita.
+            monthlyAssignments = monthlyEmployees.map((employee) => ({
+              employeeId: employee.employeeId,
+              employeeName: employee.employeeName,
+              gender: employee.gender,
+              regularSundaySchedule: Array(openSundayDates.length).fill(false),
+              coverageSundays: Array(openSundayDates.length).fill(false),
+              sundaySchedule: Array(openSundayDates.length).fill(false),
+              sundaysWorked: 0,
+              sundaysOff: openSundayDates.length,
+            }));
+          }
 
-        monthlyAssignments = monthlyResult.assignments;
-        monthlyPending = monthlyResult.pending;
-        totalPenalty = monthlyResult.totalPenalty;
+          monthlyPending = [
+            ...monthlyResult.pending,
+            ...monthlyResult.errors.map((error) => `Regra dominical não cumprida: ${error}`),
+            ...(monthlyResult.assignments.length !== monthlyEmployees.length
+              ? [`${monthKey}: não foi possível calcular a distribuição dominical completa. Todos foram deixados de folga aos domingos para evitar atribuições inventadas; ajuste a escala manualmente.`]
+              : []),
+          ];
+          totalPenalty = monthlyResult.totalPenalty;
+        } else {
+          monthlyAssignments = monthlyResult.assignments;
+          monthlyPending = monthlyResult.pending;
+          totalPenalty = monthlyResult.totalPenalty;
+        }
 
         previousSundayWork = createPreviousSundayWork(
           monthlyAssignments,
@@ -1656,6 +1714,18 @@ export async function generateMonthlySchedule(
             shiftPreference: employee.shiftPreference,
             daysOff: offAssignment?.daysOff ?? [],
 
+            // Quando existe cobertura cadastrada, o substituto assume
+            // a abertura nos dias em que o funcionário coberto folga.
+            // Sem relação de cobertura, a preferência habitual permanece.
+            mustOpenDays: weeklyCoverageRelations
+              .filter((relation) => relation.coveringEmployeeId === employee.id)
+              .flatMap((relation) => {
+                const coveredOff = weeklyResult.assignments.find(
+                  (item) => item.employeeId === relation.coveredEmployeeId,
+                );
+                return coveredOff?.daysOff ?? [];
+              }),
+
             // O gerador de turnos precisa saber que Felipe
             // atende aos dois períodos no mesmo dia.
             coversBothPeriods: isFelipeLoja3(employee),
@@ -1841,6 +1911,154 @@ export async function generateMonthlySchedule(
       });
     }
 
+    // 9.10. LIMITES INDIVIDUAIS DE DATA FINAL
+
+    // scheduleUntil é inclusivo: o funcionário pode trabalhar nessa data,
+    // mas não recebe atribuições posteriores. As atribuições posteriores
+    // ficam registradas como folga no snapshot para manter a grade completa.
+    for (const employee of activeEmployees) {
+      const scheduleUntil = (employee as typeof employee & { scheduleUntil?: Date | null }).scheduleUntil;
+      if (!scheduleUntil) continue;
+      const endDate = normalizeDate(scheduleUntil);
+      if (endDate >= periodEnd) continue;
+
+      for (const monthly of monthlyResults.values()) {
+        const sundayAssignment = monthly.assignments.find(
+          (item) => item.employeeId === employee.id,
+        );
+        if (!sundayAssignment) continue;
+
+        monthly.sundayDates.forEach((date, index) => {
+          if (date > endDate) {
+            sundayAssignment.regularSundaySchedule[index] = false;
+            sundayAssignment.coverageSundays[index] = false;
+            sundayAssignment.sundaySchedule[index] = false;
+          }
+        });
+        sundayAssignment.sundaysWorked = sundayAssignment.sundaySchedule.filter(Boolean).length;
+        sundayAssignment.sundaysOff = sundayAssignment.sundaySchedule.length - sundayAssignment.sundaysWorked;
+        monthly.pending.push(
+          `${employee.name}: não será escalado após ${endDate} (data final individual cadastrada).`,
+        );
+      }
+
+      for (const week of weeks) {
+        const employeeSchedule = (week.employeeSchedules ?? []).find(
+          (item: any) => item.employeeId === employee.id,
+        );
+        const weeklyAssignment = (week.assignments ?? []).find(
+          (item: any) => item.employeeId === employee.id,
+        );
+        if (!employeeSchedule || !weeklyAssignment) continue;
+
+        const dateForDay = (day: Weekday) => {
+          if (day === "SUNDAY") return week.sunday;
+          const dayIndex: Record<Exclude<Weekday, "SUNDAY">, number> = {
+            MONDAY: 0, TUESDAY: 1, WEDNESDAY: 2, THURSDAY: 3,
+            FRIDAY: 4, SATURDAY: 5,
+          };
+          return addDays(week.weekStart, dayIndex[day as Exclude<Weekday, "SUNDAY">]);
+        };
+
+        const daysOutside = ([
+          "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY",
+          "FRIDAY", "SATURDAY", "SUNDAY",
+        ] as Weekday[]).filter((day) => dateForDay(day) > endDate);
+
+        weeklyAssignment.daysOff = [...new Set([
+          ...(weeklyAssignment.daysOff ?? []),
+          ...daysOutside,
+        ])];
+
+        week.shiftAssignments = (week.shiftAssignments ?? []).filter(
+          (item: any) => item.employeeId !== employee.id || dateForDay(item.day) <= endDate,
+        );
+
+        employeeSchedule.dailyShifts = (employeeSchedule.dailyShifts ?? []).filter(
+          (item: any) => dateForDay(item.day) <= endDate,
+        );
+        employeeSchedule.actualWeeklyMinutes = employeeSchedule.dailyShifts.reduce(
+          (total: number, item: any) => total + (item.workedMinutes ?? 0),
+          0,
+        );
+        // Ajusta a meta somente na semana em que a data final ocorre e nas
+        // semanas inteiramente posteriores. Sem isso, semanas completas
+        // anteriores perderiam indevidamente a validação normal de jornada.
+        if (endDate < normalizeDate(week.weekEnd)) {
+          employeeSchedule.expectedWeeklyMinutes = employeeSchedule.actualWeeklyMinutes;
+          employeeSchedule.differenceMinutes = 0;
+          employeeSchedule.errors = (employeeSchedule.errors ?? []).filter(
+            (message: string) => !/42h|carga horária|jornada semanal|horas trabalhadas/i.test(message),
+          );
+          week.errors = (week.errors ?? []).filter(
+            (message: string) => !(String(message).startsWith(`${employee.name}:`) && /42h|carga horária|jornada semanal|horas trabalhadas/i.test(String(message))),
+          );
+          employeeSchedule.success = employeeSchedule.errors.length === 0;
+        }
+        employeeSchedule.pending = [...new Set([
+          ...(employeeSchedule.pending ?? []),
+          `${employee.name}: escala limitada até ${endDate}.`,
+        ])];
+
+        if (daysOutside.length > 0) {
+          week.pending = [...new Set([
+            ...(week.pending ?? []),
+            `${employee.name}: não receberá turnos após ${endDate}.`,
+          ])];
+        }
+
+        const monthlyForWeek = monthlyResults.get(getMonthKey(week.sunday));
+        if (monthlyForWeek) {
+          week.monthlyAssignments = monthlyForWeek.assignments;
+        }
+      }
+    }
+
+    // Revalida cobertura uma única vez depois de aplicar todas as datas finais,
+    // para que funcionários encerrados não continuem contando nos mínimos.
+    for (const week of weeks) {
+      const weeklyStaffingAssignments: DailyStaffingAssignment[] = [
+        ...(week.shiftAssignments ?? []).map((item: any) => ({
+          employeeId: item.employeeId,
+          employeeName: item.employeeName,
+          role: item.role as StaffingRole,
+          day: item.day as Weekday,
+          shift: item.shift as "OPENING" | "CLOSING",
+          isOff: false,
+          coversBothPeriods: item.coversBothPeriods ?? false,
+        })),
+        ...activeEmployees.flatMap((employee) => {
+          const monthlyForWeek = monthlyResults.get(getMonthKey(week.sunday));
+          const sunday = monthlyForWeek?.assignments.find(
+            (item) => item.employeeId === employee.id,
+          );
+          const sundayIndex = monthlyForWeek?.sundayDates.indexOf(week.sunday) ?? -1;
+          const works = sundayIndex >= 0 && (sunday?.sundaySchedule[sundayIndex] ?? false);
+          return works
+            ? [{
+                employeeId: employee.id,
+                employeeName: employee.name,
+                role: employee.role as StaffingRole,
+                day: "SUNDAY" as const,
+                shift: "SUNDAY" as const,
+                isOff: false,
+                coversBothPeriods: false,
+              }]
+            : [];
+        }),
+      ];
+      const postEndDateStaffingIssues = validateDailyStaffing(
+        weeklyStaffingAssignments,
+        staffingSettings.filter((setting) =>
+          !(week.calendar?.closedDays ?? []).includes(setting.dayOfWeek),
+        ),
+      ).filter((item) => !item.valid).map((item) => item.message);
+      week.pending = [...new Set([
+        ...(week.pending ?? []),
+        ...postEndDateStaffingIssues,
+      ])];
+    }
+
     // 10. RESULTADO E PENDÊNCIAS
 
     const weeklyErrors = weeks.flatMap((week) =>
@@ -1906,13 +2124,17 @@ export async function generateMonthlySchedule(
         closedSundayDates,
       );
 
-    // 11. NÃO SALVAR GERAÇÃO COM ERROS ESTRUTURAIS
+    // 11. BLOQUEAR APENAS RESULTADOS ESTRUTURALMENTE INCOMPLETOS
 
-    const allWeeksValid = weeks.every(
-      (week) => week.success,
+    // Violações de regras operacionais não impedem salvar a melhor escala
+    // possível: elas são exibidas no resultado e persistidas como pendências.
+    // Só bloqueamos quando faltam atribuições/horários para algum funcionário.
+    const incompleteWeeks = weeks.filter((week) =>
+      (week.assignments?.length ?? 0) !== activeEmployees.length ||
+      (week.employeeSchedules?.length ?? 0) !== activeEmployees.length
     );
 
-    if (!allWeeksValid || weeklyErrors.length > 0) {
+    if (incompleteWeeks.length > 0) {
       return {
         success: false,
         month,
@@ -1923,7 +2145,10 @@ export async function generateMonthlySchedule(
         sundays: periodSundayAssignments,
         monthlySundays: [...monthlyResults.values()],
         weeks,
-        errors: weeklyErrors,
+        errors: [
+          ...weeklyErrors,
+          `Não foi possível gerar atribuições completas para ${incompleteWeeks.length} semana(s). A escala não foi salva para evitar dados incompletos.`,
+        ],
         pending: allPending,
         saved: false,
       };
@@ -1987,7 +2212,7 @@ export async function generateMonthlySchedule(
       sundays: periodSundayAssignments,
       weeks,
       errors: weeklyErrors,
-      pending: allPending,
+      pending: uniqueMessages([...allPending, ...weeklyErrors]),
     };
 
     // 14. SALVAR NO BANCO
@@ -2007,8 +2232,8 @@ export async function generateMonthlySchedule(
 
       assignments,
 
-      pendings: allPending.map((message) => ({
-        code: "GENERATION_PENDING",
+      pendings: uniqueMessages([...allPending, ...weeklyErrors]).map((message) => ({
+        code: weeklyErrors.includes(message) ? "GENERATION_RULE_VIOLATION" : "GENERATION_PENDING",
         message,
       })),
     });
@@ -2033,7 +2258,7 @@ export async function generateMonthlySchedule(
 
       weeks,
       errors: weeklyErrors,
-      pending: allPending,
+      pending: uniqueMessages([...allPending, ...weeklyErrors]),
     };
   } catch (error) {
     console.error(

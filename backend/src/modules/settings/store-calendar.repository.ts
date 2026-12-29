@@ -16,31 +16,29 @@ function toDatabaseDate(date: string): Date {
 
 export const storeCalendarRepository = {
   listByMonth: (month: number, year: number) => {
-    const startDate = new Date(
-      Date.UTC(year, month - 1, 1),
-    );
+    const storeId = getCurrentStoreId();
+    if (!storeId) throw new Error("Loja não identificada na sessão.");
 
-    const endDate = new Date(
-      Date.UTC(year, month, 1),
-    );
+    const startDate = new Date(Date.UTC(year, month - 1, 1));
+    const endDate = new Date(Date.UTC(year, month, 1));
 
     return prisma.storeCalendarSetting.findMany({
       where: {
-        date: {
-          gte: startDate,
-          lt: endDate,
-        },
+        storeId,
+        date: { gte: startDate, lt: endDate },
       },
-      orderBy: {
-        date: "asc",
-      },
+      orderBy: { date: "asc" },
     });
   },
 
-  findById: (id: string) =>
-    prisma.storeCalendarSetting.findUnique({
-      where: { id },
-    }),
+  findById: (id: string) => {
+    const storeId = getCurrentStoreId();
+    if (!storeId) throw new Error("Loja não identificada na sessão.");
+
+    return prisma.storeCalendarSetting.findFirst({
+      where: { id, storeId },
+    });
+  },
 
   create: async (data: StoreCalendarSettingInput) => {
     const storeId = getCurrentStoreId();
@@ -89,12 +87,20 @@ export const storeCalendarRepository = {
     id: string,
     data: StoreCalendarSettingInput,
   ) => {
+    const storeId = getCurrentStoreId();
+    if (!storeId) throw new Error("Loja não identificada na sessão.");
+    const existing = await prisma.storeCalendarSetting.findFirst({
+      where: { id, storeId },
+      select: { id: true },
+    });
+    if (!existing) throw new Error("Configuração de calendário não encontrada para esta loja.");
     const date = toDatabaseDate(data.date);
 
     if (data.type === "HOLIDAY") {
       return prisma.storeCalendarSetting.update({
         where: { id },
         data: {
+          storeId,
           date,
           type: "HOLIDAY",
           openingMinute: data.openingMinute ?? null,
@@ -108,6 +114,7 @@ export const storeCalendarRepository = {
       return prisma.storeCalendarSetting.update({
         where: { id },
         data: {
+          storeId,
           date,
           type: "ALL_OFF",
           openingMinute: null,
@@ -120,6 +127,7 @@ export const storeCalendarRepository = {
     return prisma.storeCalendarSetting.update({
       where: { id },
       data: {
+        storeId,
         date,
         type: "NO_OFF",
         openingMinute: null,
@@ -129,8 +137,15 @@ export const storeCalendarRepository = {
     });
   },
 
-  delete: (id: string) =>
-    prisma.storeCalendarSetting.delete({
-      where: { id },
-    }),
+  delete: async (id: string) => {
+    const storeId = getCurrentStoreId();
+    if (!storeId) throw new Error("Loja não identificada na sessão.");
+    const result = await prisma.storeCalendarSetting.deleteMany({
+      where: { id, storeId },
+    });
+    if (result.count === 0) {
+      throw new Error("Configuração de calendário não encontrada para esta loja.");
+    }
+    return { id };
+  },
 };

@@ -1,5 +1,5 @@
 export type Gender = "WOMAN" | "MAN";
-export type EmployeeRole = "OPERATIONAL" | "CASHIER";
+export type EmployeeRole = "OPERATIONAL" | "CASHIER" | "BOTH";
 export type WorkRegime = "SIX_BY_ONE" | "FIVE_BY_TWO";
 
 export type EmployeeDateOffRuleType =
@@ -28,6 +28,7 @@ export interface Employee {
   gender: Gender | null;
   role: EmployeeRole;
   active: boolean;
+  scheduleUntil: string | null;
   workRegime: WorkRegime;
   daysNotOff: Weekday[];
   preferredDayOff: Weekday | null;

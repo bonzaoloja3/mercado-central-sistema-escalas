@@ -22,6 +22,7 @@ enum Gender {
 enum EmployeeRole {
   OPERATIONAL
   CASHIER
+  BOTH
 
   @@map("employee_role")
 }
@@ -123,6 +124,9 @@ model Employee {
   gender            Gender?
   role              EmployeeRole
   active            Boolean         @default(true)
+  // Último dia em que o funcionário pode receber turnos na escala.
+  // Nulo significa disponibilidade normal durante todo o período.
+  scheduleUntil     DateTime?       @map("schedule_until") @db.Date
   workRegime        WorkRegime      @default(SIX_BY_ONE)
   daysNotOff        Weekday[]       @default([])
   preferredDayOff   Weekday?

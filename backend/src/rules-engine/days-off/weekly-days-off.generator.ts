@@ -8,7 +8,7 @@ export interface WeeklyOffEmployee {
   employeeName: string;
   gender: "MAN" | "WOMAN" | null;
   workRegime: GeneratorWorkRegime;
-  role: "CASHIER" | "OPERATIONAL";
+  role: "CASHIER" | "OPERATIONAL" | "BOTH";
   daysNotOff: Weekday[];
   fixedDayOff: Weekday | null;
   preferredDayOff: Weekday | null;
@@ -26,7 +26,7 @@ export interface WeeklyOffCoverageRelation {
 
 export interface WeeklyOffStaffingRequirement {
   day: Weekday;
-  role: "CASHIER" | "OPERATIONAL";
+  role: "CASHIER" | "OPERATIONAL" | "BOTH";
   minimum: number;
 }
 
@@ -297,6 +297,9 @@ function getPairPenalty(
 
   let penalty = 0;
 
+  // Dois homens folgando juntos continua sendo uma situação
+  // que o gerador tenta evitar, mas não é uma regra obrigatória.
+  // Por isso, permanece apenas como preferência de distribuição.
   if (
     employee.gender === "MAN" &&
     otherEmployee.gender === "MAN"
@@ -651,39 +654,34 @@ export function generateWeeklyDaysOff(
           )
         : generatedOptions;
 
+    if (employeeOptions.length === 0) {
+      const fallbackOptions = generatedOptions.length > 0
+        ? generatedOptions
+        : [{
+            days: [] as Weekday[],
+            penalty:
+              PENALTIES.WRONG_QUANTITY *
+              getRequiredDaysOff(employee),
+          }];
+
+      optionsByEmployee.set(
+        employee.employeeId,
+        fallbackOptions,
+      );
+
+      pending.push(
+        employee.fixedDayOff && !closedDays.has(employee.fixedDayOff)
+          ? `${employee.employeeName}: não foi possível respeitar a folga fixa de ${employee.fixedDayOff}; foi escolhida a melhor alternativa disponível.`
+          : `${employee.employeeName}: não existem dias disponíveis para a quantidade de folgas solicitada; a escala será gerada com a melhor alternativa possível.`,
+      );
+
+      continue;
+    }
+
     optionsByEmployee.set(
       employee.employeeId,
       employeeOptions,
     );
-
-    if (employeeOptions.length === 0) {
-      if (
-        employee.fixedDayOff &&
-        !closedDays.has(employee.fixedDayOff)
-      ) {
-        return {
-          success: false,
-          assignments: [],
-          errors: [
-            `${employee.employeeName}: não foi possível respeitar a folga fixa de ${employee.fixedDayOff}. A geração foi bloqueada.`,
-          ],
-          pending: [],
-          totalPenalty: 0,
-          exploredSolutions: 0,
-        };
-      }
-
-      return {
-        success: false,
-        assignments: [],
-        errors: [
-          `${employee.employeeName}: não existem dias disponíveis para gerar uma folga individual.`,
-        ],
-        pending: [],
-        totalPenalty: 0,
-        exploredSolutions: 0,
-      };
-    }
   }
 
   // =====================================================
@@ -739,12 +737,6 @@ export function generateWeeklyDaysOff(
   let exploredNodes = 0;
   let staffingRejectedSolutions = 0;
 
-  /**
-   * Felipe da Loja 3, quando estiver trabalhando,
-   * representa duas unidades de cobertura na função dele.
-   *
-   * Os demais funcionários continuam representando uma unidade.
-   */
   function getStaffingWeight(
     employee: WeeklyOffEmployee,
   ): number {
@@ -757,7 +749,7 @@ export function generateWeeklyDaysOff(
 
       const workingCount = employees.reduce(
         (total, employee) => {
-          if (employee.role !== requirement.role) {
+          if (employee.role !== requirement.role && employee.role !== "BOTH") {
             return total;
           }
 
@@ -797,7 +789,7 @@ export function generateWeeklyDaysOff(
       let possibleCoverage = 0;
 
       for (const employee of employees) {
-        if (employee.role !== requirement.role) {
+        if (employee.role !== requirement.role && employee.role !== "BOTH") {
           continue;
         }
 
@@ -946,15 +938,55 @@ export function generateWeeklyDaysOff(
   search(0, 0);
 
   if (bestOptions.size === 0) {
+    if (staffingRejectedSolutions > 0 && options.staffingRequirements?.length) {
+      const fallback = generateWeeklyDaysOff(
+        employees,
+        coverageRelations,
+        { ...options, staffingRequirements: undefined },
+      );
+
+      if (fallback.success) {
+        return {
+          ...fallback,
+          pending: [...new Set([
+            ...fallback.pending,
+            "Não foi possível cumprir simultaneamente a distribuição de folgas e os mínimos de caixas/operacionais. A melhor distribuição de folgas foi gerada; confira as pendências de cobertura.",
+          ])],
+        };
+      }
+    }
+
+    const bestEffortAssignments: WeeklyOffAssignment[] = employees.map((employee) => {
+      const candidate = optionsByEmployee.get(employee.employeeId)?.[0];
+      const days = candidate?.days ?? [];
+
+      return {
+        employeeId: employee.employeeId,
+        employeeName: employee.employeeName,
+        daysOff: sortDays(uniqueDays(days).filter((day) => !closedDays.has(day))),
+        preferenceMet: employee.preferredDayOff
+          ? days.includes(employee.preferredDayOff)
+          : null,
+      };
+    });
+
+    const bestEffortWarnings = employees.flatMap((employee) => {
+      const selected = bestEffortAssignments.find((item) => item.employeeId === employee.employeeId);
+
+      return selected
+        ? getEmployeePending(employee, selected.daysOff, options)
+        : [];
+    });
+
     return {
-      success: false,
-      assignments: [],
-      errors: [
-        staffingRejectedSolutions > 0
-          ? "Não foi encontrada uma distribuição de folgas que preserve os mínimos de caixas e operacionais necessários para abertura e fechamento."
-          : "Não foi encontrada uma distribuição semanal válida dentro do limite de busca.",
-      ],
-      pending,
+      success: true,
+      assignments: bestEffortAssignments,
+      errors: [],
+      pending: [...new Set([
+        ...pending,
+        ...bestEffortWarnings,
+        "Não foi encontrada uma combinação que cumpra todas as regras coletivas. Foi gerada uma escala de melhor esforço; revise as pendências antes de publicar.",
+      ])],
       totalPenalty: 0,
       exploredSolutions,
     };
@@ -1078,14 +1110,8 @@ export function generateWeeklyDaysOff(
 
       if (sharedDays.length === 0) continue;
 
-      if (
-        first.gender === "MAN" &&
-        second.gender === "MAN"
-      ) {
-        pending.push(
-          `${first.employeeName} e ${second.employeeName}: folgam juntos em ${sharedDays.join(", ")}, contrariando a regra de que dois homens não podem folgar no mesmo dia.`,
-        );
-      }
+      // A coincidência de folga entre dois homens não gera
+      // pendência, pois essa condição não é uma regra obrigatória.
 
       if (
         coveragePartners

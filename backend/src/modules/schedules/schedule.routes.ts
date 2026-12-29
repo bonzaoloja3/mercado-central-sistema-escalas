@@ -13,6 +13,7 @@ import {
   getScheduleByPeriod,
   previewEditSchedule,
   confirmEditSchedule,
+  addEmployeeToExistingSchedule,
 } from "./schedule.controller.js";
 
 export const scheduleRoutes = Router();
@@ -31,4 +32,10 @@ scheduleRoutes.post(
 scheduleRoutes.post(
   "/:id/edit/confirm",
   confirmEditSchedule,
+);
+
+
+scheduleRoutes.post(
+  "/:id/employees",
+  addEmployeeToExistingSchedule,
 );

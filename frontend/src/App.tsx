@@ -128,7 +128,7 @@ function Dashboard({ session, onLogout }: { session: AuthSession; onLogout: () =
     () =>
       employees.filter(
         (employee) =>
-          (filter === "ALL" || employee.role === filter) &&
+          (filter === "ALL" || employee.role === filter || employee.role === "BOTH") &&
           employee.name
             .toLocaleLowerCase("pt-BR")
             .includes(search.toLocaleLowerCase("pt-BR"))
@@ -152,6 +152,20 @@ function Dashboard({ session, onLogout }: { session: AuthSession; onLogout: () =
   async function toggleEmployee(employee: Employee) {
     await employeesService.setActive(employee.id, !employee.active);
     await load();
+  }
+
+  async function deleteEmployee(employee: Employee) {
+    const confirmed = window.confirm(
+      `Excluir ${employee.name} do cadastro?\n\nO funcionário será arquivado e deixará de participar das próximas gerações. As escalas antigas serão preservadas.`
+    );
+    if (!confirmed) return;
+
+    try {
+      await employeesService.remove(employee.id);
+      await load();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Não foi possível excluir o funcionário.");
+    }
   }
 
   function openNewEmployee() {
@@ -187,7 +201,7 @@ function Dashboard({ session, onLogout }: { session: AuthSession; onLogout: () =
   const active = employees.filter((employee) => employee.active);
 
   const countRole = (role: EmployeeRole) =>
-    active.filter((employee) => employee.role === role).length;
+    active.filter((employee) => employee.role === role || employee.role === "BOTH").length;
 
   function updateStaffing(
     key: StaffingKey,
@@ -348,7 +362,7 @@ function Dashboard({ session, onLogout }: { session: AuthSession; onLogout: () =
                   </h2>
 
                   <p className="mt-1 text-sm text-slate-500">
-                    Consulte, edite ou desative funcionários.
+                    Consulte, edite, desative ou exclua funcionários.
                   </p>
                 </div>
 
@@ -377,6 +391,7 @@ function Dashboard({ session, onLogout }: { session: AuthSession; onLogout: () =
                     <option value="ALL">Todos os cargos</option>
                     <option value="CASHIER">Caixas</option>
                     <option value="OPERATIONAL">Operacionais</option>
+                    <option value="BOTH">Caixa + Operacional</option>
                   </select>
                 </div>
               </div>
@@ -396,6 +411,7 @@ function Dashboard({ session, onLogout }: { session: AuthSession; onLogout: () =
                   employees={filtered}
                   onEdit={openEditEmployee}
                   onToggleActive={toggleEmployee}
+                  onDelete={deleteEmployee}
                 />
               )}
             </div>

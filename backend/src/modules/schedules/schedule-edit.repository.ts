@@ -167,8 +167,10 @@ function validateAssignment(
 export async function findScheduleForEditing(
   scheduleId: string,
 ) {
-  const schedule = await prisma.schedule.findUnique({
-    where: { id: scheduleId },
+  const storeId = getCurrentStoreId();
+  if (!storeId) throw new Error("Loja não identificada na sessão.");
+  const schedule = await prisma.schedule.findFirst({
+    where: { id: scheduleId, storeId },
     include: {
       assignments: {
         include: {
@@ -298,13 +300,17 @@ export async function saveScheduleEdits(
       const storeId = getCurrentStoreId();
       if (!storeId) throw new Error("Loja não identificada na sessão.");
 
-      await tx.$queryRaw`
+      const lockedRows = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id
         FROM schedules
         WHERE id = ${input.scheduleId}::uuid
           AND store_id = ${storeId}::uuid
         FOR UPDATE
       `;
+
+      if (lockedRows.length === 0) {
+        throw new Error("Escala não encontrada para esta loja.");
+      }
 
       const schedule = await tx.schedule.findUnique({
         where: { id: input.scheduleId },
@@ -343,6 +349,7 @@ export async function saveScheduleEdits(
 
       const employees = await tx.employee.findMany({
         where: {
+          storeId,
           id: {
             in: [
               ...new Set(
@@ -377,32 +384,39 @@ export async function saveScheduleEdits(
       let updatedAssignments = 0;
 
       for (const item of input.assignments) {
-        const result =
-          await tx.scheduleAssignment.updateMany({
-            where: {
+        await tx.scheduleAssignment.upsert({
+          where: {
+            scheduleId_employeeId_date: {
               scheduleId: input.scheduleId,
               employeeId: item.employeeId,
               date: parseDate(dateKey(item.date)),
             },
-            data: {
-              isWorking: item.isWorking,
-              shift: item.shift,
-              startMinute: item.startMinute,
-              endMinute: item.endMinute,
-              breakStartMinute: item.breakStartMinute,
-              breakEndMinute: item.breakEndMinute,
-              lunchBreakMinutes: item.lunchBreakMinutes,
-              isCoverage: item.isCoverage,
-            },
-          });
-
-        if (result.count !== 1) {
-          throw new Error(
-            `Atribuição não encontrada para ${item.employeeId} em ${item.date}.`,
-          );
-        }
-
-        updatedAssignments += result.count;
+          },
+          update: {
+            isWorking: item.isWorking,
+            shift: item.shift,
+            startMinute: item.startMinute,
+            endMinute: item.endMinute,
+            breakStartMinute: item.breakStartMinute,
+            breakEndMinute: item.breakEndMinute,
+            lunchBreakMinutes: item.lunchBreakMinutes,
+            isCoverage: item.isCoverage,
+          },
+          create: {
+            scheduleId: input.scheduleId,
+            employeeId: item.employeeId,
+            date: parseDate(dateKey(item.date)),
+            isWorking: item.isWorking,
+            shift: item.shift,
+            startMinute: item.startMinute,
+            endMinute: item.endMinute,
+            breakStartMinute: item.breakStartMinute,
+            breakEndMinute: item.breakEndMinute,
+            lunchBreakMinutes: item.lunchBreakMinutes,
+            isCoverage: item.isCoverage,
+          },
+        });
+        updatedAssignments += 1;
       }
 
       // -------------------------------------------------

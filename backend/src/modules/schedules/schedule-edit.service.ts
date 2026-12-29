@@ -52,7 +52,8 @@ import {
 type EditMode =
   | "SWAP_EMPLOYEES"
   | "MOVE_OWN_DAY_OFF"
-  | "SWAP_MONTHLY_SUNDAYS";
+  | "SWAP_MONTHLY_SUNDAYS"
+  | "CHANGE_SHIFT";
 
 interface EditRequest {
   scheduleId: string;
@@ -62,6 +63,7 @@ interface EditRequest {
   otherEmployeeId?: string;
   otherDate?: string;
   targetDate?: string;
+  manualShift?: "OPENING" | "CLOSING";
   reorganizeShifts: boolean;
   ignoreRules?: boolean;
 }
@@ -239,7 +241,7 @@ function ensureSameRole(
   first: any,
   second: any,
 ): void {
-  if (first.role !== second.role) {
+  if (first.role !== second.role && first.role !== "BOTH" && second.role !== "BOTH") {
     throw new Error(
       "A troca só pode ser feita entre funcionários da mesma função.",
     );
@@ -521,29 +523,35 @@ function validateEmployeeWeek(
   const rules = employee.dateOffRules ?? [];
 
   for (const date of weekDates) {
-    const weekday = getWeekday(date);
-
     const assignment = getAssignment(
       assignments,
       employee.id,
       date,
     );
 
-    if (!assignment || assignment.isWorking) {
-      continue;
-    }
+    if (!assignment) continue;
 
-    const prohibited = rules.some(
-      (rule: any) =>
-        rule.weekday === weekday &&
-        rule.type === "NOT_OFF",
+    const rule = rules.find((item: any) =>
+      dateKey(item.date) === date,
     );
 
-    if (prohibited) {
+    if (!rule) continue;
+
+    if (rule.type === "CANNOT_OFF" && !assignment.isWorking) {
       addIssue(
         issues,
         "EDIT_PROHIBITED_DAY_OFF",
-        `${employee.name} não pode folgar na ${WEEKDAY_NAMES[weekday]}.`,
+        `${employee.name} não pode folgar em ${date}.`,
+        date,
+        employee.id,
+      );
+    }
+
+    if (rule.type === "MUST_OFF" && assignment.isWorking) {
+      addIssue(
+        issues,
+        "EDIT_REQUIRED_DAY_OFF",
+        `${employee.name} deveria folgar em ${date}.`,
         date,
         employee.id,
       );
@@ -740,12 +748,12 @@ function validateDailyStaffing(
 
       const cashiers = periodAssignments.filter(
         (item) =>
-          item.employee?.role === "CASHIER",
+          item.employee?.role === "CASHIER" || item.employee?.role === "BOTH",
       ).length;
 
       const operational = periodAssignments.filter(
         (item) =>
-          item.employee?.role === "OPERATIONAL",
+          item.employee?.role === "OPERATIONAL" || item.employee?.role === "BOTH",
       ).length;
 
       if (cashiers < setting.minimumCashiers) {
@@ -1069,6 +1077,16 @@ async function buildEdit(
 
   const issues: EditIssue[] = [];
   const affectedDates = new Set<string>();
+  let manualShiftOverride: {
+    employeeId: string;
+    date: string;
+    shift: EditableShift;
+    startMinute: number | null;
+    endMinute: number | null;
+    breakStartMinute: number | null;
+    breakEndMinute: number | null;
+    lunchBreakMinutes: number | null;
+  } | null = null;
 
   const requestedDate = dateKey(request.date);
   const periodStart = dateKey(schedule.periodStart);
@@ -1096,6 +1114,82 @@ async function buildEdit(
   }
 
   const weekday = getWeekday(requestedDate);
+
+  // =====================================================
+  // ALTERAR SOMENTE O TURNO DO FUNCIONÁRIO
+  // =====================================================
+
+  if (request.mode === "CHANGE_SHIFT") {
+    if (weekday === "SUNDAY") {
+      throw new Error("O domingo possui turno universal e não permite troca entre abertura e fechamento.");
+    }
+
+    if (!requestedAssignment.isWorking) {
+      throw new Error("Só é possível alterar o turno em um dia que já esteja marcado como trabalho.");
+    }
+
+    if (request.manualShift !== "OPENING" && request.manualShift !== "CLOSING") {
+      throw new Error("Selecione abertura ou fechamento.");
+    }
+
+    if (requestedAssignment.shift === request.manualShift) {
+      throw new Error("O funcionário já está nesse turno.");
+    }
+
+    const week = getWeekFromSnapshot(snapshot, requestedDate);
+    if (!week) {
+      throw new Error("Não foi possível localizar a semana da data selecionada.");
+    }
+
+    const weekDates = getWeekDates(week);
+    const template =
+      assignments.find((item) =>
+        item.employeeId === employee.id &&
+        item.isWorking &&
+        item.shift === request.manualShift &&
+        dateKey(item.date) !== requestedDate &&
+        weekDates.includes(dateKey(item.date))
+      ) ??
+      assignments.find((item) =>
+        item.employeeId === employee.id &&
+        item.isWorking &&
+        item.shift === request.manualShift &&
+        dateKey(item.date) !== requestedDate &&
+        dateKey(item.date) >= periodStart &&
+        dateKey(item.date) <= periodEnd
+      );
+
+    if (
+      !template ||
+      template.startMinute == null ||
+      template.endMinute == null
+    ) {
+      throw new Error(
+        `Não existe um horário de referência de ${request.manualShift === "OPENING" ? "abertura" : "fechamento"} para esse funcionário nesta escala.`
+      );
+    }
+
+    requestedAssignment.shift = request.manualShift;
+    requestedAssignment.startMinute = template.startMinute;
+    requestedAssignment.endMinute = template.endMinute;
+    requestedAssignment.breakStartMinute = template.breakStartMinute ?? null;
+    requestedAssignment.breakEndMinute = template.breakEndMinute ?? null;
+    requestedAssignment.lunchBreakMinutes = template.lunchBreakMinutes ?? null;
+    requestedAssignment.isCoverage = requestedAssignment.isCoverage ?? false;
+
+    manualShiftOverride = {
+      employeeId: employee.id,
+      date: requestedDate,
+      shift: request.manualShift,
+      startMinute: requestedAssignment.startMinute,
+      endMinute: requestedAssignment.endMinute,
+      breakStartMinute: requestedAssignment.breakStartMinute,
+      breakEndMinute: requestedAssignment.breakEndMinute,
+      lunchBreakMinutes: requestedAssignment.lunchBreakMinutes,
+    };
+
+    affectedDates.add(requestedDate);
+  }
 
   // =====================================================
   // TROCA MENSAL DE DOMINGOS
@@ -1367,12 +1461,6 @@ async function buildEdit(
   // =====================================================
 
   else if (request.mode === "MOVE_OWN_DAY_OFF") {
-    if (weekday === "SUNDAY") {
-      throw new Error(
-        "A transferência de folga individual não pode ser usada para domingos.",
-      );
-    }
-
     if (!request.targetDate) {
       throw new Error(
         "Informe o dia da mesma semana para o qual deseja transferir a folga.",
@@ -1440,6 +1528,87 @@ async function buildEdit(
       targetWork,
     );
 
+    // Quando a folga é transferida para domingo, o dia útil liberado
+    // recebe o turno manual escolhido pelo usuário. Os horários vêm
+    // de uma atribuição de referência da mesma semana para evitar
+    // inventar jornadas ou intervalos.
+    if (getWeekday(targetDate) === "SUNDAY") {
+      const selectedShift = request.manualShift ?? "OPENING";
+      const template = assignments.find(
+        (item) =>
+          item.isWorking &&
+          item.employeeId === employee.id &&
+          item.shift === selectedShift &&
+          dateKey(item.date) !== targetDate &&
+          getWeekday(dateKey(item.date)) !== "SUNDAY",
+      );
+
+      let shiftTimes: {
+        startMinute: number;
+        endMinute: number;
+        lunchBreakMinutes: number | null;
+      } | null = template &&
+        template.startMinute !== null &&
+        template.startMinute !== undefined &&
+        template.endMinute !== null &&
+        template.endMinute !== undefined
+        ? {
+            startMinute: template.startMinute,
+            endMinute: template.endMinute,
+            lunchBreakMinutes: template.lunchBreakMinutes ?? null,
+          }
+        : null;
+
+      // Se o funcionário não possui outro turno igual no mês, calcula
+      // o horário a partir das regras de jornada já existentes no sistema.
+      if (!shiftTimes) {
+        const weekday = getWeekday(requestedDate);
+        if (weekday === "SUNDAY") {
+          throw new Error("Não foi possível determinar o dia útil liberado pela transferência.");
+        }
+
+        const generated = generateEmployeeShiftSchedule(
+          {
+            employeeId: employee.id,
+            employeeName: employee.name,
+            workRegime: employee.workRegime,
+            worksSunday: false,
+            shiftPreference: selectedShift,
+            weekdayShifts: [{ day: weekday, shift: selectedShift }],
+            lunchBreakMinutes: employee.lunchBreakMinutes === 60 ? 60 : 90,
+          },
+          getCalendarOptions(week),
+        );
+        const daily = generated.dailyShifts.find((item) => item.day === weekday);
+        if (!daily) {
+          throw new Error(`Não foi possível calcular o turno de ${selectedShift === "OPENING" ? "abertura" : "fechamento"} para ${employee.name}.`);
+        }
+        shiftTimes = {
+          startMinute: timeToMinutes(daily.start),
+          endMinute: timeToMinutes(daily.end),
+          lunchBreakMinutes: daily.breakMinutes,
+        };
+      }
+
+      requestedAssignment.shift = selectedShift;
+      requestedAssignment.startMinute = shiftTimes.startMinute;
+      requestedAssignment.endMinute = shiftTimes.endMinute;
+      requestedAssignment.breakStartMinute = template?.breakStartMinute ?? null;
+      requestedAssignment.breakEndMinute = template?.breakEndMinute ?? null;
+      requestedAssignment.lunchBreakMinutes = shiftTimes.lunchBreakMinutes;
+      requestedAssignment.isCoverage = false;
+      manualShiftOverride = {
+        employeeId: employee.id,
+        date: requestedDate,
+        shift: selectedShift,
+        startMinute: requestedAssignment.startMinute,
+        endMinute: requestedAssignment.endMinute,
+        breakStartMinute: requestedAssignment.breakStartMinute,
+        breakEndMinute: requestedAssignment.breakEndMinute,
+        lunchBreakMinutes: requestedAssignment.lunchBreakMinutes,
+      };
+    }
+
     clearWorkAssignment(targetAssignment);
 
     affectedDates.add(requestedDate);
@@ -1499,6 +1668,25 @@ async function buildEdit(
         staffingSettings,
         issues,
       );
+
+      // A escolha manual explícita prevalece sobre a reorganização automática.
+      if (manualShiftOverride) {
+        const manualAssignment = getAssignment(
+          assignments,
+          manualShiftOverride.employeeId,
+          manualShiftOverride.date,
+        );
+        if (manualAssignment) {
+          manualAssignment.isWorking = true;
+          manualAssignment.shift = manualShiftOverride.shift;
+          manualAssignment.startMinute = manualShiftOverride.startMinute;
+          manualAssignment.endMinute = manualShiftOverride.endMinute;
+          manualAssignment.breakStartMinute = manualShiftOverride.breakStartMinute;
+          manualAssignment.breakEndMinute = manualShiftOverride.breakEndMinute;
+          manualAssignment.lunchBreakMinutes = manualShiftOverride.lunchBreakMinutes;
+          manualAssignment.isCoverage = false;
+        }
+      }
     }
   }
 

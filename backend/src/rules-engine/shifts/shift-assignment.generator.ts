@@ -19,6 +19,8 @@ export interface ShiftAssignmentEmployee {
   shiftPreference: EmployeeShiftPreference;
   daysOff: Weekday[];
   coversBothPeriods?: boolean;
+  /** Dias em que deve cobrir abertura por estar cobrindo outro funcionário. */
+  mustOpenDays?: Weekday[];
 }
 
 export interface ShiftAssignment {
@@ -30,6 +32,7 @@ export interface ShiftAssignment {
   shift: "OPENING" | "CLOSING";
   isOff: false;
   coversBothPeriods?: boolean;
+  isCoverage?: boolean;
 }
 
 export interface ShiftAssignmentError {
@@ -64,7 +67,6 @@ interface Candidate {
 const PENALTIES = {
   STAFFING_SHORTAGE: 100000,
   NO_MAN_CLOSING: 10000,
-  SHIFT_PREFERENCE: 100,
   SHIFT_CHANGE: 3,
   UNBALANCED_DISTRIBUTION: 2,
 };
@@ -117,11 +119,11 @@ function getStaffingDeficits(
     );
 
     const cashiers = periodAssignments.filter(
-      (item) => item.role === "CASHIER",
+      (item) => item.role === "CASHIER" || item.role === "BOTH",
     );
 
     const operational = periodAssignments.filter(
-      (item) => item.role === "OPERATIONAL",
+      (item) => item.role === "OPERATIONAL" || item.role === "BOTH",
     );
 
     if (cashiers.length < setting.minimumCashiers) {
@@ -175,12 +177,12 @@ function createAssignments(
     shift: shifts.get(employee.employeeId) ?? "OPENING",
     isOff: false,
     coversBothPeriods: employee.coversBothPeriods ?? false,
+    isCoverage: employee.mustOpenDays?.includes(day) ?? false,
   }));
 }
 
 function calculateCandidateScore(
   assignments: ShiftAssignment[],
-  employees: ShiftAssignmentEmployee[],
   settings: DailyStaffingSetting[],
   day: Weekday,
   previousAssignments: ShiftAssignment[],
@@ -199,23 +201,6 @@ function calculateCandidateScore(
 
   if (!hasManClosing(assignments)) {
     score += PENALTIES.NO_MAN_CLOSING;
-  }
-
-  for (const employee of employees) {
-    if (employee.shiftPreference === "VARIABLE") {
-      continue;
-    }
-
-    const assignment = assignments.find(
-      (item) => item.employeeId === employee.employeeId,
-    );
-
-    if (
-      assignment &&
-      assignment.shift !== employee.shiftPreference
-    ) {
-      score += PENALTIES.SHIFT_PREFERENCE;
-    }
   }
 
   for (const assignment of assignments) {
@@ -296,13 +281,17 @@ function generateDayPending(
       pending.push({
         day,
         message:
-          "Nenhum homem foi distribuído para o fechamento.",
+          "Nenhum homem foi distribuído para o fechamento. As preferências cadastradas dos funcionários foram preservadas.",
       });
     }
   }
 
+  // Verificação de segurança das preferências cadastradas.
   for (const employee of employees) {
-    if (employee.shiftPreference === "VARIABLE") {
+    if (
+      employee.shiftPreference === "VARIABLE" ||
+      employee.mustOpenDays?.includes(day)
+    ) {
       continue;
     }
 
@@ -349,7 +338,6 @@ function generateDayAssignments(
 
     const score = calculateCandidateScore(
       assignments,
-      availableEmployees,
       settings,
       day,
       previousAssignments,
@@ -371,13 +359,29 @@ function generateDayAssignments(
 
     const employee = availableEmployees[index];
 
-    if (employee.shiftPreference === "CLOSING") {
-      shifts.set(employee.employeeId, "CLOSING");
-      buildCombination(index + 1);
-
+    // 1. Cobertura obrigatória: abertura tem prioridade.
+    if (employee.mustOpenDays?.includes(day)) {
       shifts.set(employee.employeeId, "OPENING");
       buildCombination(index + 1);
-    } else {
+    }
+
+    // 2. Funcionário cadastrado para abertura:
+    // não pode ser distribuído para fechamento.
+    else if (employee.shiftPreference === "OPENING") {
+      shifts.set(employee.employeeId, "OPENING");
+      buildCombination(index + 1);
+    }
+
+    // 3. Funcionário cadastrado para fechamento:
+    // não pode ser distribuído para abertura.
+    else if (employee.shiftPreference === "CLOSING") {
+      shifts.set(employee.employeeId, "CLOSING");
+      buildCombination(index + 1);
+    }
+
+    // 4. Funcionário variável:
+    // pode ser distribuído em qualquer um dos dois turnos.
+    else {
       shifts.set(employee.employeeId, "OPENING");
       buildCombination(index + 1);
 

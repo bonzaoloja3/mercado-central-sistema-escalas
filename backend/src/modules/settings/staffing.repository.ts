@@ -6,10 +6,15 @@ import { getCurrentStoreId } from "../../shared/tenant-context.js";
 import type { StaffingSettingInput } from "./staffing.validation.js";
 
 export const staffingRepository = {
-  list: () =>
-    prisma.storeStaffingSetting.findMany({
+  list: () => {
+    const storeId = getCurrentStoreId();
+    if (!storeId) throw new Error("Loja não identificada na sessão.");
+
+    return prisma.storeStaffingSetting.findMany({
+      where: { storeId },
       orderBy: [{ dayOfWeek: "asc" }, { period: "asc" }],
-    }),
+    });
+  },
 
   saveMany: async (items: StaffingSettingInput[]) =>
     prisma.$transaction(
@@ -25,6 +30,7 @@ export const staffingRepository = {
         for (const item of items) {
           const existing = await tx.storeStaffingSetting.findFirst({
             where: {
+              storeId,
               dayOfWeek: item.dayOfWeek,
               period: item.period,
             },

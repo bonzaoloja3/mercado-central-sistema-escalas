@@ -25,6 +25,7 @@ import {
   previewScheduleEdit,
   confirmScheduleEdit,
 } from "./schedule-edit.service.js";
+import { addEmployeeToSchedule } from "./schedule-add-employee.service.js";
 
 function sendStoredSchedule(
   res: Response,
@@ -244,6 +245,7 @@ export async function previewEditSchedule(
       otherEmployeeId,
       otherDate,
       targetDate,
+      manualShift,
       reorganizeShifts,
       ignoreRules,
     } = req.body;
@@ -271,6 +273,7 @@ export async function previewEditSchedule(
       "SWAP_EMPLOYEES",
       "MOVE_OWN_DAY_OFF",
       "SWAP_MONTHLY_SUNDAYS",
+      "CHANGE_SHIFT",
     ];
 
     if (!validModes.includes(mode)) {
@@ -279,6 +282,18 @@ export async function previewEditSchedule(
         message: "Tipo de alteração inválido.",
       });
 
+      return;
+    }
+
+    if (
+      mode === "CHANGE_SHIFT" &&
+      manualShift !== "OPENING" &&
+      manualShift !== "CLOSING"
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "Selecione o turno de abertura ou fechamento.",
+      });
       return;
     }
 
@@ -303,6 +318,7 @@ export async function previewEditSchedule(
       otherEmployeeId,
       otherDate,
       targetDate,
+      manualShift,
       reorganizeShifts:
         reorganizeShifts === true,
       ignoreRules: ignoreRules === true,
@@ -338,6 +354,7 @@ export async function confirmEditSchedule(
       otherEmployeeId,
       otherDate,
       targetDate,
+      manualShift,
       reorganizeShifts,
       ignoreRules,
     } = req.body;
@@ -365,6 +382,7 @@ export async function confirmEditSchedule(
       "SWAP_EMPLOYEES",
       "MOVE_OWN_DAY_OFF",
       "SWAP_MONTHLY_SUNDAYS",
+      "CHANGE_SHIFT",
     ];
 
     if (!validModes.includes(mode)) {
@@ -373,6 +391,18 @@ export async function confirmEditSchedule(
         message: "Tipo de alteração inválido.",
       });
 
+      return;
+    }
+
+    if (
+      mode === "CHANGE_SHIFT" &&
+      manualShift !== "OPENING" &&
+      manualShift !== "CLOSING"
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "Selecione o turno de abertura ou fechamento.",
+      });
       return;
     }
 
@@ -398,6 +428,7 @@ export async function confirmEditSchedule(
       otherEmployeeId,
       otherDate,
       targetDate,
+      manualShift,
       reorganizeShifts:
         reorganizeShifts === true,
       ignoreRules: ignoreRules === true,
@@ -424,6 +455,33 @@ export async function confirmEditSchedule(
       affectedDates: result.affectedDates,
       issues: result.issues,
     });
+  } catch (error) {
+    next(error);
+  }
+}
+
+
+// =====================================================
+// INCLUIR FUNCIONÁRIO EM ESCALA JÁ GERADA
+// =====================================================
+
+export async function addEmployeeToExistingSchedule(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const scheduleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const { employeeId, startDate } = req.body;
+    if (!scheduleId || !employeeId || !startDate) {
+      res.status(400).json({
+        saved: false,
+        message: "Informe a escala, o funcionário e a data de entrada.",
+      });
+      return;
+    }
+    const result = await addEmployeeToSchedule({ scheduleId, employeeId, startDate });
+    res.status(200).json(result);
   } catch (error) {
     next(error);
   }

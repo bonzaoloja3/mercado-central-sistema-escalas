@@ -39,6 +39,9 @@ function present<T extends EmployeeWithRelations>(item: T) {
 
   return {
     ...employee,
+    scheduleUntil: (employee as any).scheduleUntil
+      ? formatDate((employee as any).scheduleUntil as Date)
+      : null,
     covers: coveragesGiven?.map((x) => x.coveredEmployeeId) ?? [],
     cannotHaveDayOffWith:
       conflictsInitiated?.map((x) => x.conflictingEmployeeId) ?? [],

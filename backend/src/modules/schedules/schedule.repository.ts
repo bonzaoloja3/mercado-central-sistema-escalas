@@ -14,6 +14,12 @@ import {
 import { prisma } from "../../config/prisma.js";
 import { getCurrentStoreId } from "../../shared/tenant-context.js";
 
+function requireCurrentStoreId(): string {
+  const storeId = getCurrentStoreId();
+  if (!storeId) throw new Error("Loja não identificada na sessão.");
+  return storeId;
+}
+
 // =====================================================
 // TIPOS
 // =====================================================
@@ -239,8 +245,10 @@ async function findRelevantSchedules(
   start: Date,
   end: Date,
 ): Promise<ScheduleWithAssignments[]> {
+  const storeId = requireCurrentStoreId();
   const schedules = await prisma.schedule.findMany({
     where: {
+      storeId,
       status: {
         not: "ARCHIVED",
       },
@@ -447,6 +455,7 @@ export async function createSchedule(
 
       const existingSchedules = await tx.schedule.findMany({
         where: {
+          storeId,
           periodStart,
           periodEnd,
           OR: [
@@ -478,17 +487,26 @@ export async function createSchedule(
         );
       }
 
-      // 3. CALCULAR A PRÓXIMA VERSÃO.
-
-      const version =
-        (existingSchedules[0]?.version ?? 0) + 1;
-
-      // 4. PRESERVAR AS VERSÕES ANTERIORES.
+      // 3. SUBSTITUIR A ESCALA GERADA DO MESMO PERÍODO.
       //
-      // Uma nova geração nunca apaga uma escala já armazenada.
-      // O histórico fica disponível até a data de expiração.
+      // A solicitação atual é substituir a escala do mês, não manter
+      // versões antigas no banco. A exclusão ocorre na mesma transação
+      // da criação; se a criação falhar, o rollback restaura a anterior.
+      // Escalas publicadas são protegidas pela validação acima.
 
-      // 5. CRIAR A NOVA ESCALA.
+      await tx.schedule.deleteMany({
+        where: {
+          storeId,
+          periodStart,
+          periodEnd,
+          status: { not: "PUBLISHED" },
+        },
+      });
+
+      // Como a escala anterior foi removida, a nova começa em versão 1.
+      const version = 1;
+
+      // 4. CRIAR A NOVA ESCALA.
 
       return tx.schedule.create({
         data: {
@@ -542,9 +560,11 @@ export async function createSchedule(
 export async function findScheduleById(
   scheduleId: string,
 ) {
-  return prisma.schedule.findUnique({
+  const storeId = requireCurrentStoreId();
+  return prisma.schedule.findFirst({
     where: {
       id: scheduleId,
+      storeId,
     },
 
     include: {
@@ -585,8 +605,10 @@ export async function findSchedulesByPeriod(
 
   validatePeriod(start, end);
 
+  const storeId = requireCurrentStoreId();
   return prisma.schedule.findMany({
     where: {
+      storeId,
       periodStart: {
         lte: end,
       },
@@ -626,8 +648,10 @@ export async function findScheduleByMonthYear(
   month: number,
   year: number,
 ) {
+  const storeId = requireCurrentStoreId();
   return prisma.schedule.findFirst({
     where: {
+      storeId,
       status: {
         not: "ARCHIVED",
       },
@@ -675,8 +699,10 @@ export async function findScheduleByMonthYear(
 // =====================================================
 
 export async function findLatestSchedule() {
+  const storeId = requireCurrentStoreId();
   return prisma.schedule.findFirst({
     where: {
+      storeId,
       status: {
         not: "ARCHIVED",
       },
@@ -716,9 +742,11 @@ export async function findPreviousSchedule(
   date: string | Date,
 ) {
   const referenceDate = normalizeDate(date);
+  const storeId = requireCurrentStoreId();
 
   return prisma.schedule.findFirst({
     where: {
+      storeId,
       periodEnd: {
         lt: referenceDate,
       },
@@ -973,20 +1001,20 @@ export async function updateScheduleStatus(
   scheduleId: string,
   status: ScheduleStatus,
 ) {
-  return prisma.schedule.update({
-    where: {
-      id: scheduleId,
-    },
-
+  const storeId = requireCurrentStoreId();
+  const result = await prisma.schedule.updateMany({
+    where: { id: scheduleId, storeId },
     data: {
       status,
-
-      publishedAt:
-        status === "PUBLISHED"
-          ? new Date()
-          : undefined,
+      publishedAt: status === "PUBLISHED" ? new Date() : undefined,
     },
   });
+
+  if (result.count === 0) {
+    throw new Error("Escala não encontrada para esta loja.");
+  }
+
+  return findScheduleById(scheduleId);
 }
 
 // =====================================================
@@ -996,15 +1024,17 @@ export async function updateScheduleStatus(
 export async function archiveSchedule(
   scheduleId: string,
 ) {
-  return prisma.schedule.update({
-    where: {
-      id: scheduleId,
-    },
-
-    data: {
-      status: "ARCHIVED",
-    },
+  const storeId = requireCurrentStoreId();
+  const result = await prisma.schedule.updateMany({
+    where: { id: scheduleId, storeId },
+    data: { status: "ARCHIVED" },
   });
+
+  if (result.count === 0) {
+    throw new Error("Escala não encontrada para esta loja.");
+  }
+
+  return findScheduleById(scheduleId);
 }
 
 // =====================================================
@@ -1014,9 +1044,11 @@ export async function archiveSchedule(
 export async function findSchedulePendings(
   scheduleId: string,
 ) {
+  const storeId = requireCurrentStoreId();
   return prisma.schedulePending.findMany({
     where: {
       scheduleId,
+      schedule: { storeId },
     },
 
     include: {

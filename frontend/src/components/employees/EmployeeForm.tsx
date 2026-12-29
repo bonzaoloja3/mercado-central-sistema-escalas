@@ -26,6 +26,7 @@ const empty: EmployeeInput = {
   gender: null,
   role: "OPERATIONAL",
   active: true,
+  scheduleUntil: null,
   workRegime: "SIX_BY_ONE",
   daysNotOff: [],
   preferredDayOff: null,
@@ -66,6 +67,7 @@ export default function EmployeeForm({
             gender: employee.gender,
             role: employee.role,
             active: employee.active,
+            scheduleUntil: employee.scheduleUntil ?? null,
             workRegime: employee.workRegime,
             daysNotOff: employee.daysNotOff,
             preferredDayOff: employee.preferredDayOff,
@@ -266,6 +268,7 @@ export default function EmployeeForm({
               >
                 <option value="OPERATIONAL">Operacional</option>
                 <option value="CASHIER">Caixa</option>
+                <option value="BOTH">Caixa + Operacional</option>
               </select>
             </Field>
 
@@ -294,6 +297,18 @@ export default function EmployeeForm({
                 <option value="OPENING">Abertura</option>
                 <option value="CLOSING">Fechamento</option>
               </select>
+            </Field>
+
+            <Field label="Último dia na escala (opcional)">
+              <input
+                className="input"
+                type="date"
+                value={form.scheduleUntil ?? ""}
+                onChange={e => update("scheduleUntil", e.target.value || null)}
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                Depois dessa data, o funcionário não receberá novos turnos na geração mensal. Útil para férias ou aviso prévio.
+              </p>
             </Field>
 
             <Field label="Intervalo de almoço">
@@ -602,7 +617,7 @@ export default function EmployeeForm({
                   {e.name}
 
                   <small className="ml-auto text-slate-400">
-                    {e.role === "CASHIER" ? "Caixa" : "Operacional"}
+                    {e.role === "BOTH" ? "Caixa + Operacional" : e.role === "CASHIER" ? "Caixa" : "Operacional"}
                   </small>
                 </label>
               ))}
@@ -645,7 +660,7 @@ export default function EmployeeForm({
                     {e.name}
 
                     <small className="ml-auto text-slate-400">
-                      {e.role === "CASHIER" ? "Caixa" : "Operacional"}
+                      {e.role === "BOTH" ? "Caixa + Operacional" : e.role === "CASHIER" ? "Caixa" : "Operacional"}
                     </small>
                   </label>
                 ))}

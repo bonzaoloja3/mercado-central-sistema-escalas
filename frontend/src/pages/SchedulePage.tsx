@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { jsPDF } from "jspdf";
+import { employeesService } from "../services/employees.service";
+import type { Employee } from "../types/employee";
 
 
 import {
@@ -80,7 +82,7 @@ const SHORT_MONTHS = [
   "jul", "ago", "set", "out", "nov", "dez",
 ];
 
-type EmployeeRole = "CASHIER" | "OPERATIONAL";
+type EmployeeRole = "CASHIER" | "OPERATIONAL" | "BOTH";
 
 interface EditSelection {
   employeeId: string;
@@ -816,6 +818,7 @@ function ScheduleEditModal({
   const [otherEmployeeId, setOtherEmployeeId] = useState("");
   const [otherDate, setOtherDate] = useState("");
   const [targetDate, setTargetDate] = useState("");
+  const [manualShift, setManualShift] = useState<"OPENING" | "CLOSING">("OPENING");
   const [reorganizeShifts, setReorganizeShifts] = useState(false);
 
   const [preview, setPreview] =
@@ -830,14 +833,14 @@ function ScheduleEditModal({
       employees.filter(
         (item) =>
           item.employeeId !== selection.employeeId &&
-          (!selection.role || item.role === selection.role),
+          (!selection.role || selection.role === "BOTH" || item.role === selection.role || item.role === "BOTH"),
       ),
     [employees, selection.employeeId, selection.role],
   );
 
   const weekDates = useMemo(
     () =>
-      WEEKDAYS.filter((item) => item.key !== "SUNDAY").map((item) => ({
+      WEEKDAYS.map((item) => ({
         ...item,
         date: formatDateFromWeek(selection.week, item.key),
       })),
@@ -858,17 +861,31 @@ function ScheduleEditModal({
     );
   }, [selection.week, otherEmployeeId, weekDates]);
 
+  const selectedDayStatus = getEmployeeDayStatus(
+    selection.week,
+    selection.employeeId,
+    selection.weekday,
+  );
+
   const canUseMoveMode =
-    !isSunday &&
-    getEmployeeDayStatus(
-      selection.week,
-      selection.employeeId,
-      selection.weekday,
-    ).type === "off";
+    !isSunday && selectedDayStatus.type === "off";
+
+  const canUseChangeShift =
+    !isSunday && selectedDayStatus.type === "shift";
 
   useEffect(() => {
     setOtherEmployeeId(availableEmployees[0]?.employeeId ?? "");
   }, [availableEmployees]);
+
+  useEffect(() => {
+    if (mode === "CHANGE_SHIFT" && selectedDayStatus.type === "shift") {
+      setManualShift(
+        selectedDayStatus.shift.shift === "OPENING"
+          ? "CLOSING"
+          : "OPENING",
+      );
+    }
+  }, [mode, selection.employeeId, selection.date]);
 
   useEffect(() => {
     setOtherDate(otherEmployeeOffDates[0]?.date ?? "");
@@ -885,11 +902,21 @@ function ScheduleEditModal({
       date: selection.date,
       mode,
 
-      ...(mode !== "MOVE_OWN_DAY_OFF" ? { otherEmployeeId } : {}),
+      ...(
+        mode !== "MOVE_OWN_DAY_OFF" && mode !== "CHANGE_SHIFT"
+          ? { otherEmployeeId }
+          : {}
+      ),
       ...(mode === "SWAP_EMPLOYEES" ? { otherDate } : {}),
-      ...(mode === "MOVE_OWN_DAY_OFF" ? { targetDate } : {}),
+      ...(
+        mode === "MOVE_OWN_DAY_OFF"
+          ? { targetDate, manualShift }
+          : mode === "CHANGE_SHIFT"
+            ? { manualShift }
+            : {}
+      ),
 
-      reorganizeShifts,
+      reorganizeShifts: mode === "CHANGE_SHIFT" ? false : reorganizeShifts,
     };
   }
 
@@ -901,7 +928,11 @@ function ScheduleEditModal({
       return;
     }
 
-    if (mode !== "MOVE_OWN_DAY_OFF" && !otherEmployeeId) {
+    if (
+      mode !== "MOVE_OWN_DAY_OFF" &&
+      mode !== "CHANGE_SHIFT" &&
+      !otherEmployeeId
+    ) {
       setError("Selecione o outro funcionário.");
       return;
     }
@@ -974,9 +1005,11 @@ function ScheduleEditModal({
   const canPreview =
     mode === "MOVE_OWN_DAY_OFF"
       ? Boolean(targetDate)
-      : mode === "SWAP_EMPLOYEES"
-        ? Boolean(otherEmployeeId && otherDate)
-        : Boolean(otherEmployeeId);
+      : mode === "CHANGE_SHIFT"
+        ? canUseChangeShift
+        : mode === "SWAP_EMPLOYEES"
+          ? Boolean(otherEmployeeId && otherDate)
+          : Boolean(otherEmployeeId);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-2 sm:items-center sm:p-6">
@@ -1025,7 +1058,7 @@ function ScheduleEditModal({
                 </p>
               </div>
             ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2 sm:grid-cols-3">
                 <button
                   type="button"
                   onClick={() => setMode("SWAP_EMPLOYEES")}
@@ -1040,6 +1073,24 @@ function ScheduleEditModal({
                   </span>
                   <span className="mt-1 block text-xs text-gray-500">
                     Escolha uma folga de cada funcionário para trocar.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!canUseChangeShift}
+                  onClick={() => setMode("CHANGE_SHIFT")}
+                  className={`rounded-xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                    mode === "CHANGE_SHIFT"
+                      ? "border-emerald-500 bg-emerald-50"
+                      : "border-gray-200 hover:bg-gray-50"
+                  }`}
+                >
+                  <span className="block text-sm font-bold text-gray-800">
+                    Trocar somente o turno
+                  </span>
+                  <span className="mt-1 block text-xs text-gray-500">
+                    Mantém o dia de trabalho e altera apenas abertura ou fechamento.
                   </span>
                 </button>
 
@@ -1064,7 +1115,7 @@ function ScheduleEditModal({
             )}
           </div>
 
-          {mode !== "MOVE_OWN_DAY_OFF" && (
+          {mode !== "MOVE_OWN_DAY_OFF" && mode !== "CHANGE_SHIFT" && (
             <div>
               <label className="mb-2 block text-sm font-semibold text-gray-700">
                 Funcionário para realizar a troca
@@ -1158,6 +1209,25 @@ function ScheduleEditModal({
             </div>
           )}
 
+          {mode === "CHANGE_SHIFT" && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-4">
+              <label className="mb-2 block text-sm font-semibold text-gray-800">
+                Novo turno
+              </label>
+              <select
+                value={manualShift}
+                onChange={(event) => setManualShift(event.target.value as "OPENING" | "CLOSING")}
+                className="h-11 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm"
+              >
+                <option value="OPENING">Abertura</option>
+                <option value="CLOSING">Fechamento</option>
+              </select>
+              <p className="mt-2 text-xs text-gray-600">
+                Somente o turno e os horários dessa data serão alterados. Os demais dias do funcionário não serão reorganizados.
+              </p>
+            </div>
+          )}
+
           {mode === "MOVE_OWN_DAY_OFF" && (
             <div>
               <label className="mb-2 block text-sm font-semibold text-gray-700">
@@ -1178,7 +1248,6 @@ function ScheduleEditModal({
                       selection.employeeId,
                       item.key,
                     );
-
                     return status.type === "shift";
                   })
                   .map((item) => (
@@ -1187,9 +1256,28 @@ function ScheduleEditModal({
                     </option>
                   ))}
               </select>
+              {targetDate && getWeekdayFromDate(targetDate) === "SUNDAY" && (
+                <div className="mt-3">
+                  <label className="mb-1 block text-xs font-semibold text-gray-600">
+                    Turno no dia que passará a trabalhar
+                  </label>
+                  <select
+                    value={manualShift}
+                    onChange={(event) => setManualShift(event.target.value as "OPENING" | "CLOSING")}
+                    className="h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm"
+                  >
+                    <option value="OPENING">Abertura</option>
+                    <option value="CLOSING">Fechamento</option>
+                  </select>
+                  <p className="mt-1 text-xs text-gray-500">
+                    O sistema utilizará outro turno de referência do próprio funcionário no mês ou calculará o horário pelas regras de jornada.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
+          {mode !== "CHANGE_SHIFT" && (
           <div className="rounded-xl border border-gray-200 p-4">
             <label className="flex cursor-pointer items-start gap-3">
               <input
@@ -1211,6 +1299,7 @@ function ScheduleEditModal({
               </span>
             </label>
           </div>
+          )}
 
           {error && (
             <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
@@ -1309,8 +1398,11 @@ function ScheduleEditModal({
                 loadingPreview ||
                 saving ||
                 !canPreview ||
-                (mode !== "MOVE_OWN_DAY_OFF" &&
-                  availableEmployees.length === 0)
+                (
+                  mode !== "MOVE_OWN_DAY_OFF" &&
+                  mode !== "CHANGE_SHIFT" &&
+                  availableEmployees.length === 0
+                )
               }
               className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -2120,7 +2212,15 @@ export default function SchedulePage() {
   const [selectedEmployee, setSelectedEmployee] =
     useState<SelectedEmployee | null>(null);
 
+  const [addingEmployee, setAddingEmployee] = useState(false);
+  const [availableEmployees, setAvailableEmployees] = useState<Employee[]>([]);
+  const [addEmployeeId, setAddEmployeeId] = useState("");
+  const [addEmployeeStartDate, setAddEmployeeStartDate] = useState("");
+  const [savingEmployee, setSavingEmployee] = useState(false);
+
   const scheduleId = schedule?.scheduleId ?? "";
+  const schedulePeriodStart = schedule?.periodStart ?? `${year}-${String(month).padStart(2, "0")}-01`;
+  const schedulePeriodEnd = schedule?.periodEnd ?? `${year}-${String(month).padStart(2, "0")}-${String(new Date(year, month, 0).getDate()).padStart(2, "0")}`;
 
   // =====================================================
   // CARREGAR ÚLTIMA ESCALA
@@ -2205,7 +2305,7 @@ export default function SchedulePage() {
   // GERAR ESCALA
   // =====================================================
 
-  async function handleGenerate() {
+  async function handleGenerate(forceNewVersion = false) {
     if (!Number.isInteger(month) || month < 1 || month > 12) {
       setError("Selecione um mês válido.");
       return;
@@ -2218,12 +2318,11 @@ export default function SchedulePage() {
 
     setLoading(true);
     setError("");
-    setSchedule(null);
     setSelectedWeek(0);
     setSelectedEmployee(null);
 
     try {
-      const result = await scheduleService.generate(month, year);
+      const result = await scheduleService.generate(month, year, forceNewVersion);
 
       if (!result.success || !result.saved) {
         setError(
@@ -2252,6 +2351,14 @@ export default function SchedulePage() {
     }
   }
 
+  async function handleRegenerate() {
+    const confirmed = window.confirm(
+      "Gerar novamente esta escala? A versão atual será preservada no histórico e uma nova versão será criada com os funcionários e regras atuais."
+    );
+    if (!confirmed) return;
+    await handleGenerate(true);
+  }
+
   // =====================================================
   // IDENTIFICAR FUNÇÕES DOS FUNCIONÁRIOS
   // =====================================================
@@ -2265,7 +2372,8 @@ export default function SchedulePage() {
       for (const assignment of week.shiftAssignments) {
         if (
           assignment.role !== "CASHIER" &&
-          assignment.role !== "OPERATIONAL"
+          assignment.role !== "OPERATIONAL" &&
+          assignment.role !== "BOTH"
         ) {
           continue;
         }
@@ -2371,6 +2479,52 @@ export default function SchedulePage() {
 
   const sundayAssignments = schedule?.sundays ?? [];
 
+  async function openAddEmployee() {
+    if (!schedule || schedule.status === "PUBLISHED") return;
+    setError("");
+    setLoading(true);
+    try {
+      const list = await employeesService.list();
+      const includedIds = new Set(
+        schedule.weeks.flatMap((week) => week.assignments.map((item) => item.employeeId)),
+      );
+      const available = list.filter((employee) => employee.active && !includedIds.has(employee.id));
+      setAvailableEmployees(available);
+      setAddEmployeeId(available[0]?.id ?? "");
+      const firstOfMonth = `${schedule.year}-${String(schedule.month).padStart(2, "0")}-01`;
+      setAddEmployeeStartDate(firstOfMonth < schedulePeriodStart ? schedulePeriodStart : firstOfMonth);
+      setAddingEmployee(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível carregar os funcionários disponíveis.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function confirmAddEmployee() {
+    if (!schedule || !addEmployeeId || !addEmployeeStartDate) return;
+    setSavingEmployee(true);
+    setError("");
+    try {
+      const result = await scheduleService.addEmployee(scheduleId, addEmployeeId, addEmployeeStartDate);
+      const updated = await scheduleService.getByPeriod(schedule.month, schedule.year);
+      if (!updated.success || !updated.saved || !updated.weeks?.length) {
+        throw new Error("O funcionário foi incluído, mas não foi possível recarregar a escala atualizada.");
+      }
+      setSchedule(updated);
+      setAddingEmployee(false);
+      if (result.pendings?.length) {
+        window.alert(`Funcionário incluído. Confira os avisos da escala:
+
+${result.pendings.join("\n")}`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível incluir o funcionário na escala.");
+    } finally {
+      setSavingEmployee(false);
+    }
+  }
+
   // =====================================================
   // RENDERIZAÇÃO
   // =====================================================
@@ -2428,22 +2582,33 @@ export default function SchedulePage() {
 
           <button
             type="button"
-            onClick={handleGenerate}
+            onClick={() => void handleGenerate(false)}
             disabled={loading}
             className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {loading ? (
-              <>
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                Carregando...
-              </>
-            ) : (
-              <>
-                <span>↻</span>
-                Gerar escala
-              </>
-            )}
+            {loading ? "Carregando..." : "Gerar escala"}
           </button>
+          {schedule && schedule.month === month && schedule.year === year && schedule.status === "GENERATED" && (
+            <button
+              type="button"
+              onClick={() => void openAddEmployee()}
+              disabled={loading}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-sky-300 bg-sky-50 px-4 text-sm font-semibold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              + Incluir funcionário
+            </button>
+          )}
+          {schedule && schedule.month === month && schedule.year === year && (
+            <button
+              type="button"
+              onClick={() => void handleRegenerate()}
+              disabled={loading || schedule.status === "PUBLISHED"}
+              title={schedule.status === "PUBLISHED" ? "Escalas publicadas não podem ser substituídas." : "Valida as regras e cria uma nova versão da escala."}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 text-sm font-semibold text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              ↻ Gerar novamente
+            </button>
+          )}
         </div>
       </div>
 
@@ -2787,6 +2952,40 @@ export default function SchedulePage() {
             )}
           </section>
 
+          {schedule.weeks.some((week) => week.errors.length > 0 || (week.pending?.length ?? 0) > 0) && (
+            <section className="rounded-xl border border-amber-200 bg-amber-50 p-5">
+              <h3 className="font-bold text-amber-900">Validações por semana</h3>
+              <div className="mt-3 space-y-3">
+                {schedule.weeks.map((week, index) => {
+                  const messages = [...week.errors, ...(week.pending ?? [])];
+                  if (messages.length === 0) return null;
+                  return (
+                    <div key={`week-validation-${index}`}>
+                      <p className="text-sm font-semibold text-amber-900">{getWeekTitle(index)}</p>
+                      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-amber-900">
+                        {messages.map((message, messageIndex) => (
+                          <li key={`${index}-${messageIndex}`}>{message}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {(schedule.pending?.length ?? 0) > 0 && (
+            <section className="rounded-xl border border-amber-200 bg-amber-50 p-5">
+              <h3 className="font-bold text-amber-900">Regras que precisam de atenção</h3>
+              <p className="mt-1 text-xs text-amber-800">A escala foi gerada, mas estes pontos não foram atendidos integralmente.</p>
+              <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-amber-900">
+                {schedule.pending?.map((message, index) => (
+                  <li key={`pending-${index}`}>{message}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {schedule.errors.length > 0 && (
             <section className="rounded-xl border border-rose-200 bg-rose-50 p-5">
               <h3 className="font-bold text-rose-800">
@@ -2851,6 +3050,44 @@ export default function SchedulePage() {
             }
           }}
         />
+      )}
+
+      {addingEmployee && schedule && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-3">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Incluir funcionário na escala</h2>
+                <p className="mt-1 text-sm text-slate-500">Os funcionários já escalados não terão seus turnos alterados.</p>
+              </div>
+              <button type="button" onClick={() => setAddingEmployee(false)} className="rounded-lg border px-3 py-1.5 text-sm">Fechar</button>
+            </div>
+
+            {availableEmployees.length === 0 ? (
+              <p className="mt-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Não há funcionários ativos disponíveis para incluir nesta escala.</p>
+            ) : (
+              <div className="mt-5 space-y-4">
+                <label className="block text-sm font-medium text-slate-700">
+                  Funcionário
+                  <select className="input mt-1" value={addEmployeeId} onChange={(event) => setAddEmployeeId(event.target.value)}>
+                    {availableEmployees.map((employee) => (
+                      <option key={employee.id} value={employee.id}>{employee.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Primeiro dia na escala
+                  <input className="input mt-1" type="date" min={schedulePeriodStart} max={schedulePeriodEnd} value={addEmployeeStartDate} onChange={(event) => setAddEmployeeStartDate(event.target.value)} />
+                </label>
+                <p className="text-xs text-slate-500">A escala será criada somente a partir desta data. Os horários e folgas do restante da equipe serão preservados; as necessidades de cobertura serão revalidadas e avisadas.</p>
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setAddingEmployee(false)} className="rounded-lg border px-4 py-2 text-sm">Cancelar</button>
+                  <button type="button" onClick={() => void confirmAddEmployee()} disabled={!addEmployeeId || !addEmployeeStartDate || savingEmployee} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{savingEmployee ? "Incluindo..." : "Incluir na escala"}</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

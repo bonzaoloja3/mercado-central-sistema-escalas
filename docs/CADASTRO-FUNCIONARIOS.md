@@ -1,6 +1,6 @@
 # Cadastro de funcionários
 
-Campos: nome; sexo (Mulher/Homem, inicialmente não informado); cargo (Operacional/Caixa); ativo; regime (6x1/5x2); dias em que não deve folgar; folga preferencial; folga fixa opcional; trabalha aos domingos; domingos alternados; preferência de turno (Abertura/Fechamento/Variável); funcionários que pode cobrir.
+Campos: nome; sexo (Mulher/Homem, inicialmente não informado); cargo (Operacional/Caixa/Caixa + Operacional); ativo; último dia na escala opcional; regime (6x1/5x2); dias em que não deve folgar; folga preferencial; folga fixa opcional; trabalha aos domingos; domingos alternados; preferência de turno (Abertura/Fechamento/Variável); funcionários que pode cobrir.
 
 Equipe inicial na interface:
 - Luciene — Operacional — não trabalha aos domingos.
