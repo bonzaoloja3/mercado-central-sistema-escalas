@@ -402,6 +402,20 @@ function getMonthlySundayEmployees(
       }
     }
 
+    // scheduleUntil é inclusivo: a última data cadastrada deve continuar
+    // disponível para trabalho, inclusive quando cair em um domingo.
+    const scheduleUntil = (employee as typeof employee & { scheduleUntil?: Date | null }).scheduleUntil;
+    if (scheduleUntil) {
+      const finalWorkDate = normalizeDate(scheduleUntil);
+      if (
+        finalWorkDate >= periodStart &&
+        finalWorkDate <= periodEnd &&
+        getWeekdayFromDateString(finalWorkDate) === "SUNDAY"
+      ) {
+        rulesByDate.set(finalWorkDate, "CANNOT_OFF");
+      }
+    }
+
     return {
       employeeId: employee.id,
       employeeName: employee.name,
@@ -1590,6 +1604,24 @@ export async function generateMonthlySchedule(
             weekCalendar.noOffEvents,
           );
 
+          // A data final individual é o último dia em que o funcionário
+          // pode trabalhar. Ela não deve ser convertida em folga pelo gerador.
+          const scheduleUntil = (employee as typeof employee & { scheduleUntil?: Date | null }).scheduleUntil;
+          const finalWorkDate = scheduleUntil
+            ? normalizeDate(scheduleUntil)
+            : null;
+          const cannotOffDays = [...dateRules.cannotOffDays];
+          if (
+            finalWorkDate &&
+            finalWorkDate >= calendarWeek.startDate &&
+            finalWorkDate <= calendarWeek.endDate
+          ) {
+            const finalWorkWeekday = getWeekdayFromDateString(finalWorkDate);
+            if (!cannotOffDays.includes(finalWorkWeekday)) {
+              cannotOffDays.push(finalWorkWeekday);
+            }
+          }
+
           return {
             employeeId: employee.id,
             employeeName: employee.name,
@@ -1621,7 +1653,7 @@ export async function generateMonthlySchedule(
                 (conflict) => conflict.conflictingEmployeeId,
               ) ?? [],
             mustOffDays: dateRules.mustOffDays,
-            cannotOffDays: dateRules.cannotOffDays,
+            cannotOffDays,
           };
         });
 

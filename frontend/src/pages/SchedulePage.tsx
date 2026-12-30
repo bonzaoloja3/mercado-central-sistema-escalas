@@ -451,11 +451,14 @@ function WeeklyScheduleTable({
       let x = margin;
       const headers = [
         { label: "Funcionário", width: nameWidth, align: "left" as const },
-        ...SHORT_WEEKDAYS.map((label) => ({
-          label,
-          width: dayWidth,
-          align: "center" as const,
-        })),
+        ...SHORT_WEEKDAYS.map((label, index) => {
+          const date = formatDateFromWeek(week, WEEKDAYS[index].key);
+          return {
+            label: `${label} ${date.slice(8, 10)}/${date.slice(5, 7)}`,
+            width: dayWidth,
+            align: "center" as const,
+          };
+        }),
         { label: "Total", width: totalWidth, align: "center" as const },
       ];
 
@@ -666,8 +669,10 @@ function WeeklyScheduleTable({
                   key={day.key}
                   className="min-w-[92px] border-b border-gray-200 px-1 py-3 text-center text-[10px] font-bold uppercase tracking-wide text-gray-500 sm:min-w-[120px] sm:px-2 sm:py-4 sm:text-xs"
                 >
-                  <span className="sm:hidden">{SHORT_WEEKDAYS[index]}</span>
-                  <span className="hidden sm:inline">{day.label}</span>
+                  {SHORT_WEEKDAYS[index]} {(() => {
+                    const date = formatDateFromWeek(week, day.key);
+                    return `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+                  })()}
                 </th>
               ))}
 

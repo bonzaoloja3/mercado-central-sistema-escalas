@@ -655,7 +655,13 @@ function reorganizeWeek(
       employeeId: employee.id,
       employeeName: employee.name,
       workRegime: employee.workRegime,
-      worksSunday: employee.worksSunday,
+      // A jornada deve refletir a escala real desta semana, não apenas
+      // a configuração geral de disponibilidade aos domingos.
+      worksSunday: (() => {
+        const sundayDate = weekDates.find((date) => getWeekday(date) === "SUNDAY");
+        if (!sundayDate) return false;
+        return Boolean(getAssignment(assignments, employee.id, sundayDate)?.isWorking);
+      })(),
       shiftPreference:
         employee.shiftPreference ?? "VARIABLE",
       weekdayShifts,
@@ -1660,7 +1666,14 @@ async function buildEdit(
       );
     }
 
-    if (request.reorganizeShifts) {
+    // Ao transferir uma folga para domingo, a semana precisa ser
+    // recalculada automaticamente para ajustar turnos e horários.
+    const mustReorganizeForSundayOff =
+      request.mode === "MOVE_OWN_DAY_OFF" &&
+      Boolean(request.targetDate) &&
+      getWeekday(dateKey(request.targetDate!)) === "SUNDAY";
+
+    if (request.reorganizeShifts || mustReorganizeForSundayOff) {
       reorganizeWeek(
         week,
         activeEmployees,
@@ -1720,9 +1733,13 @@ async function buildEdit(
   // VALIDAR COBERTURA DIÁRIA
   // =====================================================
 
-  const datesToValidate = request.reorganizeShifts
-    ? finalAffectedDates
-    : affected;
+  const datesToValidate =
+    request.reorganizeShifts ||
+    (request.mode === "MOVE_OWN_DAY_OFF" &&
+      Boolean(request.targetDate) &&
+      getWeekday(dateKey(request.targetDate!)) === "SUNDAY")
+      ? finalAffectedDates
+      : affected;
 
   validateDailyStaffing(
     assignments,
