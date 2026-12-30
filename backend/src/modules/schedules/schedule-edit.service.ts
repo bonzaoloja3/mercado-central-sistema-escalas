@@ -655,13 +655,7 @@ function reorganizeWeek(
       employeeId: employee.id,
       employeeName: employee.name,
       workRegime: employee.workRegime,
-      // A jornada deve refletir a escala real desta semana, não apenas
-      // a configuração geral de disponibilidade aos domingos.
-      worksSunday: (() => {
-        const sundayDate = weekDates.find((date) => getWeekday(date) === "SUNDAY");
-        if (!sundayDate) return false;
-        return Boolean(getAssignment(assignments, employee.id, sundayDate)?.isWorking);
-      })(),
+      worksSunday: employee.worksSunday,
       shiftPreference:
         employee.shiftPreference ?? "VARIABLE",
       weekdayShifts,
@@ -1165,22 +1159,64 @@ async function buildEdit(
         dateKey(item.date) <= periodEnd
       );
 
-    if (
-      !template ||
-      template.startMinute == null ||
-      template.endMinute == null
-    ) {
-      throw new Error(
-        `Não existe um horário de referência de ${request.manualShift === "OPENING" ? "abertura" : "fechamento"} para esse funcionário nesta escala.`
+    // Primeiro tenta reutilizar um turno equivalente já existente.
+    // Se o funcionário ainda não tiver nenhum dia nesse turno (por exemplo,
+    // só trabalha no fechamento), calcula o horário pelas regras da semana.
+    let shiftTimes: {
+      startMinute: number;
+      endMinute: number;
+      breakMinutes: number | null;
+    } | null = template &&
+      template.startMinute != null &&
+      template.endMinute != null
+      ? {
+          startMinute: template.startMinute,
+          endMinute: template.endMinute,
+          breakMinutes: template.lunchBreakMinutes ?? null,
+        }
+      : null;
+
+    if (!shiftTimes) {
+      const generated = generateEmployeeShiftSchedule(
+        {
+          employeeId: employee.id,
+          employeeName: employee.name,
+          workRegime: employee.workRegime,
+          worksSunday: false,
+          shiftPreference: request.manualShift,
+          weekdayShifts: [{
+            day: weekday as Exclude<Weekday, "SUNDAY">,
+            shift: request.manualShift,
+          }],
+          lunchBreakMinutes: employee.lunchBreakMinutes === 60 ? 60 : 90,
+        },
+        getCalendarOptions(week),
       );
+
+      const daily = generated.dailyShifts.find(
+        (item) => item.day === weekday,
+      );
+
+      if (!daily) {
+        throw new Error(
+          generated.errors[0] ??
+          `Não foi possível calcular o horário de ${request.manualShift === "OPENING" ? "abertura" : "fechamento"} para ${employee.name}.`,
+        );
+      }
+
+      shiftTimes = {
+        startMinute: timeToMinutes(daily.start),
+        endMinute: timeToMinutes(daily.end),
+        breakMinutes: daily.breakMinutes ?? null,
+      };
     }
 
     requestedAssignment.shift = request.manualShift;
-    requestedAssignment.startMinute = template.startMinute;
-    requestedAssignment.endMinute = template.endMinute;
-    requestedAssignment.breakStartMinute = template.breakStartMinute ?? null;
-    requestedAssignment.breakEndMinute = template.breakEndMinute ?? null;
-    requestedAssignment.lunchBreakMinutes = template.lunchBreakMinutes ?? null;
+    requestedAssignment.startMinute = shiftTimes.startMinute;
+    requestedAssignment.endMinute = shiftTimes.endMinute;
+    requestedAssignment.breakStartMinute = template?.breakStartMinute ?? null;
+    requestedAssignment.breakEndMinute = template?.breakEndMinute ?? null;
+    requestedAssignment.lunchBreakMinutes = shiftTimes.breakMinutes;
     requestedAssignment.isCoverage = requestedAssignment.isCoverage ?? false;
 
     manualShiftOverride = {
@@ -1666,14 +1702,7 @@ async function buildEdit(
       );
     }
 
-    // Ao transferir uma folga para domingo, a semana precisa ser
-    // recalculada automaticamente para ajustar turnos e horários.
-    const mustReorganizeForSundayOff =
-      request.mode === "MOVE_OWN_DAY_OFF" &&
-      Boolean(request.targetDate) &&
-      getWeekday(dateKey(request.targetDate!)) === "SUNDAY";
-
-    if (request.reorganizeShifts || mustReorganizeForSundayOff) {
+    if (request.reorganizeShifts) {
       reorganizeWeek(
         week,
         activeEmployees,
@@ -1733,13 +1762,9 @@ async function buildEdit(
   // VALIDAR COBERTURA DIÁRIA
   // =====================================================
 
-  const datesToValidate =
-    request.reorganizeShifts ||
-    (request.mode === "MOVE_OWN_DAY_OFF" &&
-      Boolean(request.targetDate) &&
-      getWeekday(dateKey(request.targetDate!)) === "SUNDAY")
-      ? finalAffectedDates
-      : affected;
+  const datesToValidate = request.reorganizeShifts
+    ? finalAffectedDates
+    : affected;
 
   validateDailyStaffing(
     assignments,
